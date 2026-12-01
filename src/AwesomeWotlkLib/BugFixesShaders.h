@@ -20,7 +20,7 @@ inline constexpr auto kVertexShaderHlsl = R"(
     float4 snap(float4 position) {
         [branch] if (viewport.x <= 0.0) { return position; }
         float2 window = float2(1.0 + position.x / position.w, 1.0 - position.y / position.w) * 0.5 * viewport.xy;
-        window = floor(window + 1.0) - 0.5;
+        window = floor(window + 1.0137) - 0.5;  // +0.0137 moves the rounding tie off pixel centers (0/2 px strokes)
         float2 ndc = float2(window.x * viewport.z * 2.0 - 1.0, 1.0 - window.y * viewport.w * 2.0);
         return float4(ndc * position.w, position.zw);
     }

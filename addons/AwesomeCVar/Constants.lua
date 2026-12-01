@@ -7,7 +7,7 @@ local lower = string.lower
 _G["AwesomeCVar"] = {} -- Public API table
 
 -- Must match the AwesomeWotlk global set in Entry.cpp (checked by addons/version_check.lua).
-ACVar.MOD_VERSION = 39
+ACVar.MOD_VERSION = 40
 ACVar.URLS = {
     GITHUB = "https://github.com/noname08662/awesome_wotlk",
     RELEASES = "https://github.com/noname08662/awesome_wotlk/releases/latest",
@@ -101,6 +101,8 @@ local REQUIRES = {
         return (tonumber(get("nameplateHitboxHeightE")) or 1) < 1 or (tonumber(get("nameplateHitboxHeightF")) or 1) < 1
     end },
     cone = { reason = L.REASON_INTERACTION_RADIUS, test = function(get) return get("interactionMode") ~= 0 end },
+    chatBubblesNameplates = { reason = L.REASON_CHAT_BUBBLES_NAMEPLATES_OFF,
+        test = function(get) return get("chatBubblesNameplates") ~= 0 end },
 }
 
 -- Keyed by category id. Ids are locale-independent: frame names, tab lookup and the public API use them.
@@ -108,16 +110,23 @@ local REQUIRES = {
 ACVar.CVARS = {
     Rendering = {
         { name = "headerCamera", label = L.SECTION_CAMERA, type = "header" },
+        { name = "noteActionCam", label = L.CVAR_LABEL_ACTION_CAM, desc = L.DESC_ACTION_CAM, type = "description" },
         { name = "cameraFov", label = L.CVAR_LABEL_CAMERA_FOV, desc = L.DESC_CAMERA_FOV, perf = L.PERF_CAMERA_FOV, type = "slider", min = 90, max = 150, default = 100 },
         { name = "cameraDistanceMax", label = L.CVAR_LABEL_CAMERA_DISTANCE_MAX, desc = L.DESC_CAMERA_DISTANCE_MAX, perf = L.PERF_CAMERA_DISTANCE, type = "slider", min = 0, max = 50, step = 1, default = 15 },
         { name = "cameraIndirectVisibility", label = L.CVAR_LABEL_CAMERA_INDIRECT_VISIBILITY, desc = L.DESC_CAMERA_INDIRECT_VISIBILITY, perf = L.PERF_CAMERA_INDIRECT, type = "toggle", min = 0, max = 1, default = 0 },
         { name = "cameraIndirectAlpha", label = L.CVAR_LABEL_CAMERA_INDIRECT_ALPHA, desc = L.DESC_CAMERA_INDIRECT_ALPHA, perf = L.PERF_NONE, type = "slider", min = 0.6, max = 1, step = 0.05, default = 0.6,
             requires = REQUIRES.fade },
         { name = "showPlayer", label = L.CVAR_LABEL_SHOW_PLAYER, desc = L.DESC_SHOW_PLAYER, perf = L.PERF_NONE, type = "toggle", min = 0, max = 1, default = 1 },
+        { name = "CameraKeepCharacterCentered", label = L.CVAR_LABEL_KEEP_CHARACTER_CENTERED, desc = L.DESC_KEEP_CHARACTER_CENTERED, perf = L.PERF_NONE, type = "toggle", min = 0, max = 1, default = 1 },
+        { name = "CameraReduceUnexpectedMovement", label = L.CVAR_LABEL_REDUCE_UNEXPECTED_MOVEMENT, desc = L.DESC_REDUCE_UNEXPECTED_MOVEMENT, perf = L.PERF_NONE, type = "toggle", min = 0, max = 1, default = 0 },
+        { name = "ShakeStrengthCamera", label = L.CVAR_LABEL_CAMERA_SHAKE, desc = L.DESC_CAMERA_SHAKE, perf = L.PERF_NONE, type = "slider", min = 0, max = 1, step = 0.05, default = 1 },
+        { name = "cameraZoomSpring", label = L.CVAR_LABEL_ZOOM_SPRING, desc = L.DESC_ZOOM_SPRING, perf = L.PERF_NEGLIGIBLE, type = "toggle", min = 0, max = 1, default = 1 },
+        { name = "cameraCollisionOffsetRecovery", label = L.CVAR_LABEL_COLLISION_OFFSET_RECOVERY, desc = L.DESC_COLLISION_OFFSET_RECOVERY, perf = L.PERF_NEGLIGIBLE, type = "slider", min = 0, max = 50, step = 0.5, default = 2 },
         { name = "headerInterface", label = L.SECTION_INTERFACE, type = "header" },
         { name = "uiHalfPixelFix", label = L.CVAR_LABEL_UI_HALF_PIXEL, desc = L.DESC_UI_HALF_PIXEL, perf = L.PERF_NONE, type = "toggle", min = 0, max = 1, default = 1 },
         { name = "uiPixelSnap", label = L.CVAR_LABEL_UI_PIXEL_SNAP, desc = L.DESC_UI_PIXEL_SNAP, perf = L.PERF_NEGLIGIBLE, type = "toggle", min = 0, max = 1, default = 1 },
         { name = "uiCooldownSwipeFix", label = L.CVAR_LABEL_UI_COOLDOWN_SWIPE, desc = L.DESC_UI_COOLDOWN_SWIPE, perf = L.PERF_NEGLIGIBLE, type = "toggle", min = 0, max = 1, default = 1 },
+        { name = "uiCastInterruptibleFix", label = L.CVAR_LABEL_UI_CAST_INTERRUPTIBLE, desc = L.DESC_UI_CAST_INTERRUPTIBLE, perf = L.PERF_NEGLIGIBLE, type = "toggle", min = 0, max = 1, default = 1 },
         { name = "uiTextureSampling", label = L.CVAR_LABEL_UI_SAMPLING, desc = L.DESC_UI_SAMPLING, perf = L.PERF_UI_SAMPLING, type = "mode", default = 1, modes = {
             { value = 0, label = L.MODE_DISABLED },
             { value = 1, label = L.MODE_SAMPLING_BOX },
@@ -141,6 +150,7 @@ ACVar.CVARS = {
         { name = "headerEngineFixes", label = L.SECTION_ENGINE_FIXES, type = "header" },
         { name = "worldCullMode", label = L.CVAR_LABEL_WORLD_CULL, desc = L.DESC_WORLD_CULL, perf = L.PERF_WORLD_CULL, type = "toggle", min = 0, max = 1, default = 1 },
         { name = "projectedTextureMode", label = L.CVAR_LABEL_PROJECTED_TEXTURES, desc = L.DESC_PROJECTED_TEXTURES, perf = L.PERF_PROJECTED_TEXTURES, type = "toggle", min = 0, max = 1, default = 1 },
+        { name = "mousePollingFix", label = L.CVAR_LABEL_MOUSE_POLLING, desc = L.DESC_MOUSE_POLLING, perf = L.PERF_MOUSE_POLLING, type = "toggle", min = 0, max = 1, default = 1 },
         { name = "headerWorldObjects", label = L.SECTION_WORLD_OBJECTS, type = "header" },
         { name = "objectHighlightMode", label = L.CVAR_LABEL_OBJ_HIGHLIGHT, desc = L.DESC_OBJ_HIGHLIGHT, perf = L.PERF_OBJ_HIGHLIGHT, type = "mode", default = 0, modes = {
             { value = 0, label = L.MODE_DISABLED },
@@ -150,15 +160,45 @@ ACVar.CVARS = {
         { name = "headerTargeting", label = L.SECTION_TARGETING, type = "header" },
         { name = "tabTargetDistance", label = L.CVAR_LABEL_TAB_TARGET_DISTANCE, desc = L.DESC_TAB_TARGET_DISTANCE, perf = L.PERF_NONE, type = "slider", min = 41, max = 200, step = 1, default = 41 },
         { name = "groundTargetClamp", label = L.CVAR_LABEL_GROUND_TARGET_CLAMP, desc = L.DESC_GROUND_TARGET_CLAMP, perf = L.PERF_NEGLIGIBLE, type = "toggle", min = 0, max = 1, default = 1 },
+        { name = "headerChatBubbles", label = L.SECTION_CHAT_BUBBLES, type = "header" },
+        { name = "chatBubblesDisplayMode", label = L.CVAR_LABEL_CHAT_BUBBLES_DISPLAY_MODE, desc = L.DESC_CHAT_BUBBLES_DISPLAY_MODE, perf = L.PERF_NONE, type = "flags", default = 0, flags = {
+            { value = 1, label = L.FLAG_CHAT_BUBBLES_RAID },
+            { value = 2, label = L.FLAG_CHAT_BUBBLES_RAID_WARNING },
+            { value = 4, label = L.FLAG_CHAT_BUBBLES_BATTLEGROUND },
+            { value = 8, label = L.FLAG_CHAT_BUBBLES_WHISPER },
+            { value = 16, label = L.FLAG_CHAT_BUBBLES_GUILD },
+        }},
+        { name = "chatBubblesChannels", label = L.CVAR_LABEL_CHAT_BUBBLES_CHANNELS, desc = L.DESC_CHAT_BUBBLES_CHANNELS, perf = L.PERF_NONE, type = "flags", default = 0, flags = {
+            -- bit n = ChatChannels.dbc id n, bit 0 = custom channels
+            { value = 2, label = L.FLAG_CHAT_BUBBLES_CHANNEL_GENERAL },
+            { value = 4, label = L.FLAG_CHAT_BUBBLES_CHANNEL_TRADE },
+            { value = 4194304, label = L.FLAG_CHAT_BUBBLES_CHANNEL_LOCAL_DEFENSE },
+            { value = 8388608, label = L.FLAG_CHAT_BUBBLES_CHANNEL_WORLD_DEFENSE },
+            { value = 33554432, label = L.FLAG_CHAT_BUBBLES_CHANNEL_GUILD_RECRUITMENT },
+            { value = 67108864, label = L.FLAG_CHAT_BUBBLES_CHANNEL_LOOKING_FOR_GROUP },
+            { value = 1, label = L.FLAG_CHAT_BUBBLES_CHANNEL_CUSTOM },
+        }},
+        { name = "chatBubblesNameplates", label = L.CVAR_LABEL_CHAT_BUBBLES_NAMEPLATES, desc = L.DESC_CHAT_BUBBLES_NAMEPLATES, perf = L.PERF_NONE, type = "toggle", min = 0, max = 1, default = 0 },
+        { name = "chatBubblesSelf", label = L.CVAR_LABEL_CHAT_BUBBLES_SELF, desc = L.DESC_CHAT_BUBBLES_SELF, perf = L.PERF_NONE, type = "toggle", min = 0, max = 1, default = 1 },
+        { name = "chatBubblesDistance", label = L.CVAR_LABEL_CHAT_BUBBLES_DISTANCE, desc = L.DESC_CHAT_BUBBLES_DISTANCE, perf = L.PERF_NEGLIGIBLE, type = "slider", min = 5, max = 200, step = 1, default = 25 },
+        { name = "chatBubblesLate", label = L.CVAR_LABEL_CHAT_BUBBLES_LATE, desc = L.DESC_CHAT_BUBBLES_LATE, perf = L.PERF_NEGLIGIBLE, type = "toggle", min = 0, max = 1, default = 0 },
+        { name = "chatBubblesExtraDuration", label = L.CVAR_LABEL_CHAT_BUBBLES_EXTRA_DURATION, desc = L.DESC_CHAT_BUBBLES_EXTRA_DURATION, perf = L.PERF_NONE, type = "slider", min = 0, max = 10, step = 0.5, default = 0 },
+        { name = "chatBubblesWidthScale", label = L.CVAR_LABEL_CHAT_BUBBLES_WIDTH_SCALE, desc = L.DESC_CHAT_BUBBLES_WIDTH_SCALE, perf = L.PERF_NONE, type = "slider", min = 0.5, max = 3, step = 0.05, default = 1 },
+        { name = "chatBubblesPlacement", label = L.CVAR_LABEL_CHAT_BUBBLES_PLACEMENT, desc = L.DESC_CHAT_BUBBLES_PLACEMENT, perf = L.PERF_NONE, type = "slider", min = -1, max = 2, step = 0.05, default = 0 },
+        { name = "chatBubblesPlacementNameplate", label = L.CVAR_LABEL_CHAT_BUBBLES_PLACEMENT_NAMEPLATE, desc = L.DESC_CHAT_BUBBLES_PLACEMENT_NAMEPLATE, perf = L.PERF_NONE, type = "slider", min = -20, max = 150, step = 1, default = 15, requires = REQUIRES.chatBubblesNameplates },
     },
     Nameplates = {
         { name = "headerNotes", label = L.SECTION_NOTES, type = "header" },
         { name = "noteNameplateAddons", label = L.CVAR_LABEL_NAMEPLATE_ADDONS, desc = L.DESC_NAMEPLATE_ADDONS, type = "description" },
         { name = "headerDisplay", label = L.SECTION_DISPLAY, type = "header" },
         { name = "nameplateDistance", label = L.CVAR_LABEL_NAMEPLATE_DISTANCE, desc = L.DESC_NAMEPLATE_DISTANCE, perf = L.PERF_NAMEPLATE_DISTANCE, type = "slider", min = 41, max = 200, step = 1, default = 41 },
-        { name = "nameplatePlacement", label = L.CVAR_LABEL_PLACEMENT, desc = L.DESC_PLACEMENT, perf = L.PERF_NONE, type = "slider", min = -1, max = 2, step = 0.01, default = 0 },
+        { name = "nameplateTargetDistance", label = L.CVAR_LABEL_TARGET_DISTANCE, desc = L.DESC_TARGET_DISTANCE, perf = L.PERF_NEGLIGIBLE, type = "slider", min = -1, max = 200, step = 1, default = -1,
+            valueLabels = { [-1] = L.VALUE_ANY_DISTANCE, [0] = L.VALUE_SAME_AS_DISPLAY_DISTANCE } },
+        { name = "nameplatePlacement", label = L.CVAR_LABEL_PLACEMENT, desc = L.DESC_PLACEMENT, perf = L.PERF_NONE, type = "slider", min = -1, max = 10, step = 0.01, default = 0.6667 },
+        { name = "nameplateOtherAtBase", label = L.CVAR_LABEL_OTHER_AT_BASE, desc = L.DESC_OTHER_AT_BASE, perf = L.PERF_NONE, type = "toggle", min = 0, max = 1, default = 0 },
         { name = "nameplateNonTargetAlpha", label = L.CVAR_LABEL_NONTARGET_ALPHA, desc = L.DESC_NONTARGET_ALPHA, perf = L.PERF_NONE, type = "slider", min = 0, max = 1, step = 0.01, default = 0.5 },
         { name = "nameplateAlphaSpeed", label = L.CVAR_LABEL_ALPHA_SPEED, desc = L.DESC_ALPHA_BLEND, perf = L.PERF_NONE, type = "slider", min = 0.01, max = 1, step = 0.01, default = 0.25 },
+        { name = "nameplateCastBars", label = L.CVAR_LABEL_NAMEPLATE_CAST_BARS, desc = L.DESC_NAMEPLATE_CAST_BARS, perf = L.PERF_NEGLIGIBLE, type = "toggle", min = 0, max = 1, default = 1 },
         { name = "headerOcclusion", label = L.SECTION_OCCLUSION, type = "header" },
         { name = "nameplateOcclusionAlpha", label = L.CVAR_LABEL_OCCLUSION_ALPHA, desc = L.DESC_OCCLUSION_ALPHA, perf = L.PERF_OCCLUSION_ALPHA, type = "slider", min = -1, max = 1, step = 0.01, default = 1 },
         { name = "nameplateOcclusionMode", label = L.CVAR_LABEL_OCCLUSION_MODE, desc = L.DESC_OCCLUSION_MODE, perf = L.PERF_OCCLUSION_MODE, type = "mode", default = 0,
@@ -266,6 +306,29 @@ ACVar.CVARS = {
         { name = "interactionAngle", label = L.CVAR_LABEL_INTERACTION_ANGLE, desc = L.DESC_INTERACTION_ANGLE, perf = L.PERF_NONE, type = "slider", min = 15, max = 160, step = 1, default = 60,
             requires = REQUIRES.cone },
         { name = "interactionHighlight", label = L.CVAR_LABEL_INTERACTION_HIGHLIGHT, desc = L.DESC_INTERACTION_HIGHLIGHT, perf = L.PERF_NEGLIGIBLE, type = "toggle", min = 0, max = 1, default = 1 },
+        { name = "interactionMask", label = L.CVAR_LABEL_INTERACTION_MASK, desc = L.DESC_INTERACTION_MASK, perf = L.PERF_NEGLIGIBLE, type = "flags", default = 2097151, flags = {
+            { value = 1, label = L.FLAG_INTERACTION_LOOT },
+            { value = 2, label = L.FLAG_INTERACTION_SKIN },
+            { value = 4, label = L.FLAG_INTERACTION_QUEST },
+            { value = 8, label = L.FLAG_INTERACTION_VENDOR },
+            { value = 16, label = L.FLAG_INTERACTION_TRAINER },
+            { value = 32, label = L.FLAG_INTERACTION_FLIGHT_MASTER },
+            { value = 64, label = L.FLAG_INTERACTION_SERVICE },
+            { value = 128, label = L.FLAG_INTERACTION_STORAGE },
+            { value = 256, label = L.FLAG_INTERACTION_TALK },
+            { value = 512, label = L.FLAG_INTERACTION_RIDE },
+            { value = 1024, label = L.FLAG_INTERACTION_CHEST },
+            { value = 2048, label = L.FLAG_INTERACTION_HERB },
+            { value = 4096, label = L.FLAG_INTERACTION_ORE },
+            { value = 8192, label = L.FLAG_INTERACTION_LOCKED },
+            { value = 16384, label = L.FLAG_INTERACTION_QUEST_OBJECT },
+            { value = 32768, label = L.FLAG_INTERACTION_BOBBER },
+            { value = 65536, label = L.FLAG_INTERACTION_PORTAL },
+            { value = 131072, label = L.FLAG_INTERACTION_SPELL_OBJECT },
+            { value = 262144, label = L.FLAG_INTERACTION_CHAIR },
+            { value = 524288, label = L.FLAG_INTERACTION_BATTLEGROUND },
+            { value = 1048576, label = L.FLAG_INTERACTION_OBJECT },
+        }},
     },
     Other = {
         { name = "headerLuaEngine", label = L.SECTION_LUA_ENGINE, type = "header" },

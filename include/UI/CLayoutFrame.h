@@ -103,6 +103,7 @@ public:
     HOOKKIT_HOOK(setPoint, 0x0048A260, hookkit::Conv::eThiscall, void, CLayoutFrame*, AnchorPoint, CLayoutFrame*,
         AnchorPoint, float, float, bool);
     HOOKKIT_HOOK(isAtTargetPos, 0x00489270, hookkit::Conv::eThiscall, bool, CLayoutFrame*, Vec3f*);
+    HOOKKIT_HOOK(setClampedToScreen, 0x0048A130, hookkit::Conv::eThiscall, int, CLayoutFrame*, int);
 
     HOOKKIT_HOOK_HANDLE(resizePending, 0x004898B0, hookkit::Conv::eCdecl, void);
 

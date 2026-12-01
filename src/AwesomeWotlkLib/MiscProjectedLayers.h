@@ -463,7 +463,9 @@ private:
         solved_z_ = hit_.z;
         solved_cell_ = cell_;
         solved_count_ = reached;
-        for (int i = 0; i < reached; ++i) { solved_[i] = {.column = queue_[i], .surface = surface_[queue_[i]]}; }
+        for (int i = 0; i < reached; ++i) {
+            solved_[i] = {.column = queue_[i], .surface = surface_[queue_[i]]};
+        }
     }
 
     void followReach() {

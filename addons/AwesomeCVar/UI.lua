@@ -20,6 +20,9 @@ local format = string.format
 local gmatch = string.gmatch
 local gsub = string.gsub
 local unpack = unpack
+local band = bit.band
+local bor = bit.bor
+local bnot = bit.bnot
 
 local CreateFrame = CreateFrame
 local HideUIPanel = HideUIPanel
@@ -108,6 +111,15 @@ local function getValueLabel(cvarDef, value)
         end
     elseif cvarDef.type == "dropdown" then
         return cvarDef.options[value]
+    elseif cvarDef.type == "flags" then
+        local labels = {}
+        for _, flag in ipairs(cvarDef.flags) do
+            if band(tonumber(value) or 0, flag.value) ~= 0 then labels[#labels + 1] = flag.label end
+        end
+        if #labels > 1 and #labels == #cvarDef.flags then return L.VALUE_ALL end
+        return #labels > 0 and concat(labels, ", ") or L.MODE_DISABLED
+    elseif cvarDef.valueLabels and cvarDef.valueLabels[value] then
+        return cvarDef.valueLabels[value]
     end
     return tostring(value)
 end
@@ -150,7 +162,9 @@ local function createResetButton(control, widgetFrame, cvarDef, x, y)
     button:Disable()
     button:SetScript("OnClick", function()
         ACVar:SetCVarValue(cvarDef.name, cvarDef.default)
-        ACVar:PrintCVarChange(cvarDef.name, cvarDef.default, cvarDef.type == "mode" and defaultLabel or nil)
+        ACVar:PrintCVarChange(cvarDef.name, cvarDef.default,
+            (cvarDef.type == "mode" or cvarDef.type == "flags"
+                or (cvarDef.valueLabels and cvarDef.valueLabels[cvarDef.default])) and defaultLabel or nil)
         ACVar:UpdateUIForCVar(cvarDef)
         PlaySound("igMainMenuOptionFaerTab")
     end)
@@ -179,10 +193,14 @@ function ACVar:UpdateUIForCVar(cvarDef)
         slider.isUpdating = true
         slider:SetValue(currentValue or 0)
         slider.isUpdating = nil
-        _G[getFrameName(cvarName, "SliderValue")]:SetText(tostring(currentValue))
+        _G[getFrameName(cvarName, "SliderValue")]:SetText(getValueLabel(cvarDef, currentValue))
     elseif cvarDef.type == "mode" then
         for i, mode in ipairs(cvarDef.modes) do
             _G[getFrameName(cvarName, "Radio"..i)]:SetChecked(currentValue == mode.value)
+        end
+    elseif cvarDef.type == "flags" then
+        for i, flag in ipairs(cvarDef.flags) do
+            _G[getFrameName(cvarName, "Flag"..i)]:SetChecked(band(tonumber(currentValue) or 0, flag.value) ~= 0)
         end
     elseif cvarDef.type == "dropdown" then
         local dropdown = _G[getFrameName(cvarName, "Dropdown")]
@@ -691,14 +709,15 @@ function ACVar:CreateMainFrame()
                 slider:SetScript("OnValueChanged", function(self, val)
                     if self.isUpdating then return end
                     val = ACVar.FormatNumber(val)
-                    self.valueText:SetText(tostring(val))
+                    self.valueText:SetText(getValueLabel(self.cvarDef, val))
                     ACVar:SetCVarValue(self.cvarDef.name, val)
                     self.pendingValue = val
                     ACVar:UpdateResetButtonState(self.cvarDef, val)
                 end)
                 slider:SetScript("OnMouseUp", function(self)
                     if self.pendingValue then
-                        ACVar:PrintCVarChange(self.cvarDef.name, self.pendingValue)
+                        local labels = self.cvarDef.valueLabels
+                        ACVar:PrintCVarChange(self.cvarDef.name, self.pendingValue, labels and labels[self.pendingValue])
                         self.pendingValue = nil
                     end
                 end)
@@ -790,6 +809,35 @@ function ACVar:CreateMainFrame()
                     tinsert(control.radios, radio)
                 end
 
+            elseif cvarDef.type == "flags" then
+                -- one checkbox per bit; laid out like the mode radios (control.radios)
+                control.radios = {}
+                for j, flag in ipairs(cvarDef.flags) do
+                    local check = CreateFrame("CheckButton", getFrameName(cvarDef.name, "Flag"..j), widgetFrame, "UICheckButtonTemplate")
+                    check:SetWidth(24)
+                    check:SetHeight(24)
+                    local label = check:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+                    label:SetPoint("TOPLEFT", check, "TOPRIGHT", 2, -6)
+                    label:SetJustifyH("LEFT")
+                    label:SetJustifyV("TOP")
+                    label:SetWordWrap(true)
+                    label:SetNonSpaceWrap(false)
+                    label:SetText(flag.label)
+
+                    check.cvarDef = cvarDef
+                    check.flagValue = flag.value
+                    check.label = label
+                    check:SetScript("OnClick", function(self)
+                        local current = tonumber(ACVar:GetCVarValue(self.cvarDef.name)) or self.cvarDef.default
+                        local newVal = self:GetChecked() and bor(current, self.flagValue) or band(current, bnot(self.flagValue))
+                        ACVar:SetCVarValue(self.cvarDef.name, newVal)
+                        ACVar:UpdateResetButtonState(self.cvarDef, newVal)
+                        ACVar:PrintCVarChange(self.cvarDef.name, newVal, getValueLabel(self.cvarDef, newVal))
+                        PlaySound(self:GetChecked() and "igMainMenuOptionCheckBoxOn" or "igMainMenuOptionCheckBoxOff")
+                    end)
+                    tinsert(control.radios, check)
+                end
+
             elseif cvarDef.type == "link" then
                 -- read-only URL box: click selects it for Ctrl+C, the button copies through CopyToClipboard
                 widgetFrame:SetHeight(24)
@@ -870,7 +918,7 @@ function ACVar:CreateMainFrame()
                 local perfH = perfText and (perfText:GetStringHeight() + 4) or 0
                 local restartH = restartText and (restartText:GetStringHeight() + 4) or 0
 
-                if cvarDef.type == "mode" and self.radios then
+                if (cvarDef.type == "mode" or cvarDef.type == "flags") and self.radios then
                     local totalH = 0
                     local prevRadio
                     for i, radio in ipairs(self.radios) do

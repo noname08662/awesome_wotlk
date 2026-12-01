@@ -25,6 +25,7 @@
 #include "include/UI/CLayoutFrame.h"
 #include "include/UI/UIBindings.h"
 #include "include/World/CGWorldFrame.h"
+#include "include/World/FrameTime.h"
 
 using namespace name_plates;
 
@@ -40,11 +41,23 @@ bool clampsUnit(CGUnit_C* unit) {
         s.clampsAffiliation([unit] { return unit->isFriendly(); });
 }
 
+bool plateInRange(CGUnit_C* unit) {
+    return unit->inPlateRange(kSettings->plateRangeSq(unit->getGuid(), object_mgr::getTargetGuid()));
+}
+
+HOOKKIT_NAMED_BIND_RAW(plateRange_site, 0x0072B2DB, {"shown", 0x0072B342}, {"hidden", 0x0072B247}) {
+    const uintptr_t in_range = HOOKKIT_LAMBDA_ADDR([](CGUnit_C* unit) { return plateInRange(unit); });
+    constexpr uintptr_t kShown = plateRange_site::target("shown");
+    constexpr uintptr_t kHidden = plateRange_site::target("hidden");
+    return CallsiteTrampolineBuilder{}
+        .assertOnBuildFailure()
+        .step(pushReg(Reg::eSi))  // unit
+        .build(in_range, branchOnResult(ResultWidth::eByte, jmpTo(kShown), jmpTo(kHidden)));
+};
+
 // full replacement
 HOOKKIT_CALLSITE_HOOK(updateNamePlatePositions_call, 0x004F90DD, CGWorldFrame::updateNamePlatePositions, 10, 8);
-HOOKKIT_BIND(updateNamePlatePositions_call, [](CGWorldFrame* self) {
-    kPlates->update(self);
-});
+HOOKKIT_BIND(updateNamePlatePositions_call, [](CGWorldFrame* self) { kPlates->update(self); });
 
 HOOKKIT_BIND(CGUnit_C::updateReaction_hook, [](CGUnit_C* self, char update_all) {
     const int result = self->updateReaction(update_all);
@@ -59,13 +72,19 @@ HOOKKIT_BIND(CGUnit_C::isVisible_hook, [](CGUnit_C* self, CGWorldFrame* wf, Vec3
     const Settings& s = *kSettings;
     Vec3f world_pos;
     if (self->nameChainPlaced()) {
-        self->getNamePosition(world_pos);
+        if (s.other_at_base != 0 && self->canPutPlateAtBase()) {
+            // no placement: the plate's top goes on the point, where retail puts its bottom
+            world_pos = self->plateBasePosition(wf->camera_, self->selectionRadius());
+        } else {
+            self->getNamePosition(world_pos);
+            world_pos.z += s.placement;
+        }
     } else {
         // original fallback without a model: 1.25 heights above the position
         self->getPosition(world_pos);
         world_pos.z += self->height_ * self->scale_ * 1.25f;
+        world_pos.z += s.placement;
     }
-    world_pos.z += s.placement;
     const auto [mask, behind, depth] = wf->projectName(world_pos, *out);
     if (!behind && mask == 15) { return true; }
     if (!behind && mask > 0) {
@@ -144,13 +163,43 @@ HOOKKIT_BIND(CGUIBindings::setBindingModeState_hook, [](CGUIBindings* self, int 
     self->setBindingModeState(mode_index, enabled);
 });
 
+// full replacement
+HOOKKIT_BIND(CGUnit_C::updateSpellCastBars_hook, [](CGUnit_C* self, uint32_t time) {
+    if (CGNamePlateFrame* plate = self->nameplate_) { plate->updateCastBar(self, time); }
+});
+
+bool castBarsOnAll() { return CGUnit_C::updateSpellCastBars_hook::attached.load(std::memory_order_relaxed); }
+
+void refreshCastBar(guid_t guid) {
+    if (auto* unit = object_mgr::get<CGUnit_C>(guid, eTypemaskUnit)) {
+        CGUnit_C::updateSpellCastBars_hook::viaDetour(unit, frame_time::cur_time_ms);
+    }
+}
+
+void applyCastBars(int enabled, bool changed) {
+    if (!changed) { return; }
+    const bool on = enabled != 0;
+    static_cast<void>(hookkit::HookTransaction::reinstallIf(CGUnit_C::updateSpellCastBars_hook{}, on));
+    if (!game_ui::isInWorld()) { return; }
+    const guid_t target = object_mgr::getTargetGuid();
+    for (const Entry* e : kPlates->get()) {
+        CGUnit_C* unit = e->ptr != nullptr ? e->ptr->boundUnit() : nullptr;
+        if (unit == nullptr) { continue; }
+        if (!on && unit->getGuid() != target) { unit->stopNamePlateSpellbar(); }
+        CGUnit_C::updateSpellCastBars_hook::viaDetour(unit, frame_time::cur_time_ms);
+    }
+}
+
 HOOKKIT_BIND(game_ui::target_hook, [](guid_t guid) {
     game_ui::target{}(guid);
+    if (castBarsOnAll()) { refreshCastBar(object_mgr::getTargetGuid()); }
     markDirty();
 });
 
 HOOKKIT_BIND(game_ui::clearTarget_hook, [](guid_t guid, int flag) {
+    const guid_t previous = object_mgr::getTargetGuid();
     game_ui::clearTarget{}(guid, flag);
+    if (castBarsOnAll() && previous != 0 && previous != object_mgr::getTargetGuid()) { refreshCastBar(previous); }
     markDirty();
 });
 
@@ -253,7 +302,7 @@ HOOKKIT_CALLSITE_HOOK(plateGateUpdate_call, 0x00734504, CMapEntity::isDrawn);
 bool wantsClampView(CMapEntity* entity) {
     if (entity->owner_guid_ == 0 || CMapEntity::isDrawn{}(entity) != 0) { return false; }
     auto* unit = object_mgr::get<CGUnit_C>(entity->owner_guid_, eTypemaskUnit);
-    return unit != nullptr && unit->inPlateRange() && clampsUnit(unit) && unit->plateKindShown();
+    return unit != nullptr && plateInRange(unit) && clampsUnit(unit) && unit->plateKindShown();
 }
 
 constexpr views::Spec clampView(views::Side side, const Rectf& rect) {
@@ -443,34 +492,31 @@ void name_plates::initialize(hookkit::HookTransaction& tx) {
         .on_change = applyDistance
     });
     cvars.add<float>({
-        .name = "nameplatePlacement",
-        .init = 0.0f,
+        .name = "nameplateTargetDistance",
+        .init = -1.0f,
         .min{-1.0f},
-        .max{2.0f},
+        .max{200.0f},
+        .on_change = markDirty
+    });
+    cvars.add<float>({
+        .name = "nameplatePlacement",
+        .init = 2.0f / 3.0f,
+        .min{-1.0f},
+        .max{10.0f},
         .fmt = "%.4f",
         .on_change = markDirty
     });
     cvars.add<int>({
-        .name = "nameplateMouseMode",
+        .name = "nameplateOtherAtBase",
+        .desc = "Position other nameplates at the base, rather than overhead",
         .init = 0,
         .min{0},
-        .max{kMouseModeMax},
-        .on_change = applyDerived
-    });
-    cvars.add<float>({
-        .name = "nameplateBandX",
-        .init = 0.7f,
-        .min{0.1f},
-        .max{1.0f},
+        .max{1},
         .on_change = markDirty
     });
-    cvars.add<float>({
-        .name = "nameplateBandY",
-        .init = 1.0f,
-        .min{0.1f},
-        .max{1.5f},
-        .on_change = markDirty
-    });
+    cvars.add<int>({.name = "nameplateMouseMode", .init = 0, .min{0}, .max{kMouseModeMax}, .on_change = applyDerived});
+    cvars.add<float>({.name = "nameplateBandX", .init = 0.7f, .min{0.1f}, .max{1.0f}, .on_change = markDirty});
+    cvars.add<float>({.name = "nameplateBandY", .init = 1.0f, .min{0.1f}, .max{1.5f}, .on_change = markDirty});
     cvars.add<int>({
         .name = "nameplateHitboxAnchor",
         .init = 1,
@@ -478,34 +524,10 @@ void name_plates::initialize(hookkit::HookTransaction& tx) {
         .max{kHitboxBottom},
         .on_change = markDirty
     });
-    cvars.add<float>({
-        .name = "nameplateHitboxWidthE",
-        .init = 1.0f,
-        .min{0.0f},
-        .max{1.0f},
-        .on_change = markDirty
-    });
-    cvars.add<float>({
-        .name = "nameplateHitboxHeightE",
-        .init = 1.0f,
-        .min{0.0f},
-        .max{1.0f},
-        .on_change = markDirty
-    });
-    cvars.add<float>({
-        .name = "nameplateHitboxWidthF",
-        .init = 1.0f,
-        .min{0.0f},
-        .max{1.0f},
-        .on_change = markDirty
-    });
-    cvars.add<float>({
-        .name = "nameplateHitboxHeightF",
-        .init = 1.0f,
-        .min{0.0f},
-        .max{1.0f},
-        .on_change = markDirty
-    });
+    cvars.add<float>({.name = "nameplateHitboxWidthE", .init = 1.0f, .min{0.0f}, .max{1.0f}, .on_change = markDirty});
+    cvars.add<float>({.name = "nameplateHitboxHeightE", .init = 1.0f, .min{0.0f}, .max{1.0f}, .on_change = markDirty});
+    cvars.add<float>({.name = "nameplateHitboxWidthF", .init = 1.0f, .min{0.0f}, .max{1.0f}, .on_change = markDirty});
+    cvars.add<float>({.name = "nameplateHitboxHeightF", .init = 1.0f, .min{0.0f}, .max{1.0f}, .on_change = markDirty});
     cvars.add<float>({
         .name = "nameplateRaiseSpeed",
         .init = 100.0f,
@@ -527,20 +549,8 @@ void name_plates::initialize(hookkit::HookTransaction& tx) {
         .max{250.0f},
         .on_change = applyDerived
     });
-    cvars.add<float>({
-        .name = "nameplateRaiseDistance",
-        .init = 8.0f,
-        .min{1.0f},
-        .max{20.0f},
-        .on_change = markDirty
-    });
-    cvars.add<float>({
-        .name = "nameplatePullDistance",
-        .init = 0.25f,
-        .min{0.0f},
-        .max{0.75f},
-        .on_change = markDirty
-    });
+    cvars.add<float>({.name = "nameplateRaiseDistance", .init = 8.0f, .min{1.0f}, .max{20.0f}, .on_change = markDirty});
+    cvars.add<float>({.name = "nameplatePullDistance", .init = 0.25f, .min{0.0f}, .max{0.75f}, .on_change = markDirty});
     cvars.add<float>({
         .name = "nameplateOcclusionAlpha",
         .init = 1.0f,
@@ -548,13 +558,7 @@ void name_plates::initialize(hookkit::HookTransaction& tx) {
         .max{1.0f},
         .on_change = applyDerived
     });
-    cvars.add<int>({
-        .name = "nameplateOcclusionMode",
-        .init = 0,
-        .min{0},
-        .max{1},
-        .on_change = markDirty
-    });
+    cvars.add<int>({.name = "nameplateOcclusionMode", .init = 0, .min{0}, .max{1}, .on_change = markDirty});
     cvars.add<float>({
         .name = "nameplateNonTargetAlpha",
         .init = 0.5f,
@@ -570,13 +574,7 @@ void name_plates::initialize(hookkit::HookTransaction& tx) {
         .fmt = "%.3f",
         .on_change = markDirty
     });
-    cvars.add<float>({
-        .name = "nameplateInertia",
-        .init = 1.0f,
-        .min{0.0f},
-        .max{20.0f},
-        .on_change = markDirty
-    });
+    cvars.add<float>({.name = "nameplateInertia", .init = 1.0f, .min{0.0f}, .max{20.0f}, .on_change = markDirty});
     cvars.add<float>({
         .name = "nameplateHysteresisDecay",
         .init = 1.0f,
@@ -584,13 +582,7 @@ void name_plates::initialize(hookkit::HookTransaction& tx) {
         .max{30.0f},
         .on_change = markDirty
     });
-    cvars.add<int>({
-        .name = "nameplateClampMode",
-        .init = 0,
-        .min{0},
-        .max{kClampMax},
-        .on_change = applyClampMode
-    });
+    cvars.add<int>({.name = "nameplateClampMode", .init = 0, .min{0}, .max{kClampMax}, .on_change = applyClampMode});
     cvars.add<float>({
         .name = "nameplateClampModeVOffset",
         .init = 0.01f,
@@ -626,13 +618,7 @@ void name_plates::initialize(hookkit::HookTransaction& tx) {
         .max{kClampViewsMax},
         .on_change = applyClampMode
     });
-    cvars.add<int>({
-        .name = "nameplateMouseFreeze",
-        .init = 0,
-        .min{0},
-        .max{kFreezeMax},
-        .on_change = applyFreeze
-    });
+    cvars.add<int>({.name = "nameplateMouseFreeze", .init = 0, .min{0}, .max{kFreezeMax}, .on_change = applyFreeze});
     cvars.add<int>({
         .name = "nameplateMouseFreezeAffiliation",
         .init = 0,
@@ -664,6 +650,8 @@ void name_plates::initialize(hookkit::HookTransaction& tx) {
         .on_change = applyStackingMode
     });
 
+    cvars.add<int>({.name = "nameplateCastBars", .init = 1, .min{0}, .max{1}, .on_change = applyCastBars});
+
     applyDerived();
 
     extensions::framescript::kTokenRegistry->add("nameplate", getTokenGuid, getTokenId);
@@ -675,10 +663,9 @@ void name_plates::initialize(hookkit::HookTransaction& tx) {
     tx.forceWrite<const float*>(0x00715737 + 2, placement);
 
     FocusHook::bindStatic<pickFocus<FreezeMode::eDisabled, FreezeAffiliation::eAll>>();
-    tx.attach(updateNamePlatePositions_call{}, CGUnit_C::isVisible_hook{}, CGUnit_C::updateReaction_hook{},
-        FocusHook{}, CGInputControl::handleMouseMoveRelative_hook{},
-        CGUIBindings::setBindingModeState_hook{}, game_ui::target_hook{},
-        game_ui::clearTarget_hook{}, CGNamePlateFrame::ctor_hook{}, CGNamePlateFrame::init_hook{},
-        CGNamePlateFrame::wipeActive_hook{},
-        CGNamePlateFrame::wipeCDA_hook{}, plateLevel_site{}, plateAlpha_site{});
+    tx.attach(updateNamePlatePositions_call{}, CGUnit_C::isVisible_hook{}, CGUnit_C::updateReaction_hook{}, FocusHook{},
+        CGInputControl::handleMouseMoveRelative_hook{}, CGUIBindings::setBindingModeState_hook{},
+        game_ui::target_hook{}, game_ui::clearTarget_hook{}, CGNamePlateFrame::ctor_hook{},
+        CGNamePlateFrame::init_hook{}, CGNamePlateFrame::wipeActive_hook{}, CGNamePlateFrame::wipeCDA_hook{},
+        plateRange_site{}, plateLevel_site{}, plateAlpha_site{});
 }

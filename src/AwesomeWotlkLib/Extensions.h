@@ -173,7 +173,17 @@ public:
 
     void registerAll();
 
+    void alias(const char* name, CVar* (*resolve)()) { aliases_.push_back({name, resolve}); }
+
+    [[nodiscard]]
+    CVar* resolveAlias(const char* name) const;
+
 private:
+    struct Alias {
+        const char* name;
+        CVar* (*resolve)();
+    };
+
     struct Entry {
         const char* name = nullptr;
         const char* desc = nullptr;
@@ -198,6 +208,7 @@ private:
 
     std::deque<Entry> entries_;
     ankerl::unordered_dense::map<std::string, Entry*, NameHash, std::equal_to<>> index_;
+    std::vector<Alias> aliases_;
 };
 
 class EventRegistry {

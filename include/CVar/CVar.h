@@ -2,6 +2,7 @@
 
 #include <hookkit/hook.h>
 
+#include <cstddef>
 #include <cstdint>
 
 #include "BaseTypes.h"
@@ -9,6 +10,7 @@
 class CVar {
 public:
     enum CVarFlags : uint16_t {
+        eCvarArchive = 0x1,
         eCvarReadOnly = 0x4,
         eCvarCheckTaint = 0x8,
         eCvarHideFromUser = 0x40,
@@ -65,3 +67,8 @@ public:
         return 0;
     }
 };
+
+static_assert(offsetof(CVar, flags_) == 0x1C);
+static_assert(offsetof(CVar, str_) == 0x28);
+static_assert(offsetof(CVar, handler_) == 0x68);
+static_assert(offsetof(CVar, user_data_) == 0x6C);

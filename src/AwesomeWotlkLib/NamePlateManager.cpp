@@ -169,6 +169,15 @@ void EntryManager::onReactionChanged(CGUnit_C* unit) {
     }
 }
 
+void EntryManager::onBound(CGNamePlateFrameExt* plate) {
+    const int id = plate->getPlateId();
+    // a plate never announced is track()'s
+    if (id < 0 || id >= getTotalSize()) { return; }
+    if (Entry& e = by_id_.at(id); e.ptr == plate && e.hasState(Entry::State::eIsActive)) {
+        e.setState(Entry::State::eIsRebound, true);
+    }
+}
+
 void EntryManager::commitPair(const Entry* e1, const Entry* e2, uint64_t ms, float delta, float by, float bx) {
     auto* ps = getPair(e1, e2);
     if ((e1->getTopNdc() + e1->target_offset.y + e1->getAvgHFor(e2, by)) > (e2->getBotNdc() + e2->target_offset.y) &&
@@ -291,15 +300,6 @@ Entry* EntryManager::initEntry(CGNamePlateFrameExt* plate) {
 void EntryManager::markRemoved(Entry* e, int id) const {
     kEventRegistry->fire(kEventUnitRemoved, "%s", getToken(id));
     e->setState(Entry::State::eIsActive, false);
-}
-
-void EntryManager::onBound(CGNamePlateFrameExt* plate) {
-    const int id = plate->getPlateId();
-    // a plate never announced is track()'s
-    if (id < 0 || id >= getTotalSize()) { return; }
-    if (Entry& e = by_id_.at(id); e.ptr == plate && e.hasState(Entry::State::eIsActive)) {
-        e.setState(Entry::State::eIsRebound, true);
-    }
 }
 
 void EntryManager::track(CGNamePlateFrameExt* plate) {

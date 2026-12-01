@@ -139,15 +139,54 @@ enum GameobjectTypes : int8_t {
     eGameobjectTypeTrapdoor = 35
 };
 
+enum GameobjectSpellcasterSlot : uint32_t {
+    eSpellcasterSlotSpell = 0u,
+    eSpellcasterSlotCharges = 1u,
+    eSpellcasterSlotPartyOnly = 2u,
+    eSpellcasterSlotAllowMounted = 3u,
+    eSpellcasterSlotLarge = 4u,
+    eSpellcasterSlotCondition = 5u,
+};
+
+enum GameobjectPropId : int32_t {
+    eGameobjectPropCharges = 9,
+    eGameobjectPropSpell = 10,
+    eGameobjectPropPartyOnly = 47,
+    eGameobjectPropLarge = 48,
+    eGameobjectPropCondition = 85,
+    eGameobjectPropAllowMounted = 91,
+};
+
+enum GameobjectDynFlags : uint16_t {
+    eGameobjectDynflagActivate = 0x1,
+    eGameobjectDynflagAnimate = 0x2,
+    eGameobjectDynflagNoInteract = 0x4,
+    eGameobjectDynflagSparkle = 0x8,
+};
+
+enum QuestGiverStatus : uint32_t {
+    eQuestGiverStatusNone = 0,
+    eQuestGiverStatusUnavailable = 1,
+    eQuestGiverStatusLowLevelAvailable = 2,
+    eQuestGiverStatusLowLevelRewardRep = 3,
+    eQuestGiverStatusLowLevelAvailableRep = 4,
+    eQuestGiverStatusIncomplete = 5,
+    eQuestGiverStatusRewardRep = 6,
+    eQuestGiverStatusAvailableRep = 7,
+    eQuestGiverStatusAvailable = 8,
+    eQuestGiverStatusRewardNoDot = 9,
+    eQuestGiverStatusReward = 10,
+};
+
 enum UnitReaction {
-    eReactionHated = 1,
-    eReactionHostile = 2,
-    eReactionUnfriendly = 3,
-    eReactionNeutral = 4,
-    eReactionFriendly = 5,
-    eReactionHonored = 6,
-    eReactionRevered = 7,
-    eReactionExalted = 8
+    eReactionHated = 0,
+    eReactionHostile = 1,
+    eReactionUnfriendly = 2,
+    eReactionNeutral = 3,
+    eReactionFriendly = 4,
+    eReactionHonored = 5,
+    eReactionRevered = 6,
+    eReactionExalted = 7
 };
 
 enum UnitDynFlags {

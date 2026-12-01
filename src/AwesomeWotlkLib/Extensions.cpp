@@ -45,6 +45,14 @@ void CVarRegistry::registerAll() {
     }
 }
 
+CVar* CVarRegistry::resolveAlias(const char* name) const {
+    if (name == nullptr) { return nullptr; }
+    for (const auto& [alias_name, resolve] : aliases_) {
+        if (_stricmp(alias_name, name) == 0) { return resolve(); }
+    }
+    return nullptr;
+}
+
 int CVarRegistry::thunk(CVar* cvar, const char*, const char* new_value, void* user_data) {
     auto& entry = *static_cast<Entry*>(user_data);
     return entry.apply(entry, cvar, new_value);
@@ -103,6 +111,11 @@ HOOKKIT_BIND(CVar::init_hook, []() {
     CVar::init{}();
     console::kCvarRegistry->registerAll();
     console::kOnCvarsLoaded->fire();
+});
+
+HOOKKIT_BIND(CVar::get_hook, [](const char* name) -> CVar* {
+    if (CVar* cvar = console::kCvarRegistry->resolveAlias(name)) { return cvar; }
+    return CVar::get{}(name);
 });
 
 HOOKKIT_BIND(framescript::paintCallback_hook, [](int unused1, int unused2, int unused3, float elapsed) {
@@ -164,7 +177,7 @@ HOOKKIT_BIND_RAW(glue::loadCharacters_site, ([] {
 }  // namespace extensions
 
 void extensions::initialize(hookkit::HookTransaction& tx) {
-    tx.attach(CVar::init_hook{}, framescript::paintCallback_hook{}, framescript::fillEvents_hook{},
+    tx.attach(CVar::init_hook{}, CVar::get_hook{}, framescript::paintCallback_hook{}, framescript::fillEvents_hook{},
         framescript::getTokensFromGuid_hook{}, getGuidFromToken_site{}, openFrameXML_site{}, game_ui::enterWorld_hook{},
         game_ui::leaveWorld_hook{}, glue::loadGlueXML_call{}, glue::loadCharacters_site{});
 }

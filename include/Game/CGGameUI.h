@@ -40,6 +40,8 @@ HOOKKIT_HOOK_HANDLE(clearTarget, 0x005241B0, hookkit::Conv::eCdecl, void, guid_t
 HOOKKIT_HOOK_HANDLE(updateUnitHighlights, 0x00513CF0, hookkit::Conv::eCdecl, void);
 HOOKKIT_HOOK_HANDLE(enterWorld, 0x00528010, hookkit::Conv::eFastcall, void);
 HOOKKIT_HOOK_HANDLE(leaveWorld, 0x00528C30, hookkit::Conv::eFastcall, void);
+// guid (0: the active player)
+HOOKKIT_HOOK_HANDLE(resetCamera, 0x005186A0, hookkit::Conv::eCdecl, void, guid_t);
 
 inline bool inCombatLockdown() {
     auto* top = CSimpleTop::get();

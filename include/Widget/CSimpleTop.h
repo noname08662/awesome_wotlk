@@ -41,11 +41,14 @@ public:
     char* mouse_held_name_;
     unk_t _ukn_4[5];
     int protected_actions_allowed_;
-    unk_t _ukn3;
+    int hardware_event_active_;
     void (*on_taint_error_)(int);
     unk_t _ukn4;
 
     HOOKKIT_HOOK(onLayerRender, 0x00495410, hookkit::Conv::eThiscall, void, CSimpleTop*);
+    // DDC, snapped to the device pixel grid
+    HOOKKIT_HOOK_HANDLE(roundToPixelWidth, 0x00493D70, hookkit::Conv::eCdecl, float, float);
+    HOOKKIT_HOOK_HANDLE(roundToPixelHeight, 0x00493E00, hookkit::Conv::eCdecl, float, float);
 
     static CSimpleTop* get() { return *reinterpret_cast<CSimpleTop**>(0x00B499A8); }
 

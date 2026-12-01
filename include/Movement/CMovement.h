@@ -41,7 +41,7 @@ public:
     float sin_facing_;
     float cos_pitch_;
     float sin_pitch_;
-    uint32_t last_move_time_;
+    uint32_t fall_time_ms_;
     float fall_start_elevation_;
     uint32_t n3276850;
     float cur_speed_;
@@ -55,7 +55,7 @@ public:
     float turn_speed_;
     float _float;
     float _field_B4;
-    float jump_initial_z_speed_;
+    float fall_velocity_;
     CMoveSpline* spline_;
     uint32_t timestamp_;
     unk_t _alignment;

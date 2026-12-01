@@ -4,13 +4,14 @@
 
 #include "BaseTypes.h"
 
+#include "M2/CM2Model.h"
 #include "Map/CMapEntity.h"
 #include "ObjectManager/Descriptors.h"
 #include "ObjectManager/DescriptorsEnums.h"
 #include "ObjectManager/ObjectManagerEnums.h"
 #include "World/PlayerNames.h"
 
-class CM2Model;
+class CGUnit_C;
 
 class CGObject_C {
 public:
@@ -82,10 +83,10 @@ public:
     virtual void getSelectionHighlightColor();                      // 30
     virtual float getTrueScale();                                   // 31
     virtual void modelLoaded();                                     // 32
-    virtual void applyAlpha();                                      // 33
+    virtual void applyAlpha(uint32_t time);                         // 33
     virtual void preAnimate();                                      // 34
     virtual void animate();                                         // 35
-    virtual void shouldRender();                                    // 36
+    virtual void shouldRender(uint32_t, int32_t*, int32_t*);        // 36
     virtual float getRenderFacing();                                // 37
     virtual void onSpecialMountAnim();                              // 38
     virtual bool isSolidSelectable();                               // 39
@@ -141,16 +142,16 @@ public:
     unk_t _unk40;
     TSExplicitList<void> lists_[6];  // CMirrorHandler
     CM2Model* quest_model_;
-    uint32_t quest_giver_status_;
+    QuestGiverStatus quest_giver_status_;
     uint32_t taxi_status_;
     float scale_;
-    unk_t _unk9C;
+    float scale_modifier_;
     uint32_t world_obj_dirty_;
     unk_t _unkA4;
     void* _unkA8;
     float height_;
     PLAYERNAMEDESC* player_name_;
-    CM2Model* highlight_model_;
+    CM2Model* world_model_;
     CMapEntity* world_obj_;
     uint32_t highlight_mask_;
     uint32_t fade_time_start_;
@@ -158,10 +159,18 @@ public:
     uint8_t cur_alpha_;
     uint8_t start_alpha_;
     uint8_t target_alpha_;
-    uint8_t _unkCB;
+    uint8_t alpha_scale_;
     void* obj_ptr_;
 
     guid_t getGuid() const { return getValue<guid_t>(eObjectFieldGuid); }
+
+    // null unless the object is a unit
+    CGUnit_C* asUnit() { return (entry_->type & eTypemaskUnit) != 0 ? reinterpret_cast<CGUnit_C*>(this) : nullptr; }
+
+    bool hasQuestForPlayer() const {
+        return quest_giver_status_ >= eQuestGiverStatusLowLevelAvailable &&
+            quest_giver_status_ != eQuestGiverStatusIncomplete;
+    }
 
     HOOKKIT_HOOK(showHighlightType, 0x00743C70, hookkit::Conv::eThiscall, int, CGObject_C*, CGObject_C::HighlightType);
     HOOKKIT_HOOK(hideHighlightType, 0x00743BC0, hookkit::Conv::eThiscall, int, CGObject_C*, CGObject_C::HighlightType);
@@ -169,6 +178,14 @@ public:
     HOOKKIT_HOOK(isReadyToDraw, 0x00743450, hookkit::Conv::eThiscall, bool, CGObject_C*);
 
     HOOKKIT_HOOK_HANDLE(getNameFontScale, 0x007E5420, hookkit::Conv::eCdecl, float, CGObject_C*);
+
+    const M2Data* loadedModelData() const {
+        const CM2Model* model = this->world_model_;
+        if (model == nullptr || (model->flags10_ & CM2Model::eLoaded) == 0 || model->shared_ == nullptr) {
+            return nullptr;
+        }
+        return model->shared_->data_;
+    }
 };
 
 static_assert(sizeof(CGObject_C) == 0xD0);

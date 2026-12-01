@@ -9,12 +9,10 @@
 #include "Constants.h"
 
 #include "Math/Math.h"
-#include "ObjectManager/CGUnit_C.h"
 #include "ObjectManager/ObjectManager.h"
 #include "UI/CGNamePlateFrame.h"
 #include "Widget/CSimpleCamera.h"
 #include "Widget/CSimpleFrame.h"
-#include "World/PlayerNames.h"
 
 class CM2Model;
 
@@ -34,36 +32,37 @@ struct WorldIntersectModelHit {
     CM2Model* model;
     uint32_t doodad_compatible_batch_count;
     uint32_t max_batch_instances;
-    float hit_param0;
-    float hit_param1;
-    uint32_t hit_param2;
-    uint32_t _pad68;
+    const char* group_name;
+    uint32_t group_num;
+    uint32_t group_flags;
+    int32_t doodad_set;
 };
 
 static_assert(sizeof(WorldIntersectModelHit) == 0x6C);
 
-struct WorldIntersectSurfaceMaterial {
+struct WorldIntersectHitParent {
     const char* name;
-    uint32_t tag;
-    float unk8;
-    float unk12;
+    const char* group_name;
+    int32_t chunk_offset[2];
 };
 
-static_assert(sizeof(WorldIntersectSurfaceMaterial) == 0x10);
+static_assert(sizeof(WorldIntersectHitParent) == 0x10);
 
-struct WorldIntersectWmoHitInfo {
-    float fields[13];
+struct WorldIntersectHitBounds {
+    AaBox bounds;
+    AaSphere sphere;
+    Vec3f label_pos;
 };
 
-static_assert(sizeof(WorldIntersectWmoHitInfo) == 0x34);
+static_assert(sizeof(WorldIntersectHitBounds) == 0x34);
 
 struct WorldIntersectHitBuffer {
-    uint32_t type;
+    uint32_t type;  // 0 none, 1 doodad def, 2 entity, 4 WMO group (CMapBaseObj type of the hit)
     uint32_t model_hit_count;
-    uint32_t surface_material_count;
+    uint32_t parent_count;
     WorldIntersectModelHit model_hits[16];
-    WorldIntersectSurfaceMaterial surface_materials[8];
-    WorldIntersectWmoHitInfo wmo_hit;
+    WorldIntersectHitParent parents[8];
+    WorldIntersectHitBounds hit_bounds;
 };
 
 static_assert(sizeof(WorldIntersectHitBuffer) == 0x780);
@@ -144,7 +143,6 @@ public:
         eHitTestBoundingModels | eHitTestWMO | eHitTestGround | eHitTestMovableObjects;
     static_assert(kWorldTraceHitFlags == 0x100111);
 
-    // HitTestWorldMouseOver's; terrain is its first trace when terrain is targetable
     static constexpr uint32_t kCursorTraceFlags =
         eHitTestDoodadMesh4 | eHitTestWmoPolys20 | eHitTestGround | eHitTestDrawnOnly;
     static constexpr uint32_t kCursorTerrainFlags = kCursorTraceFlags | eHitTestAllLiquids;
@@ -210,20 +208,16 @@ public:
     HOOKKIT_HOOK_HANDLE(updateNamePlatePosition, 0x00615E10, hookkit::Conv::eCdecl, char, CGNamePlateFrame*,
         CGWorldFrame*, Vec3f*, int);
 
-    HOOKKIT_HOOK_HANDLE(getDoodadHitDetails, 0x007A2C60, hookkit::Conv::eCdecl, void, WorldIntersectHitBuffer*, void*);
-
     HOOKKIT_HOOK(getScreenCoords, 0x004F6D20, hookkit::Conv::eThiscall, bool, CGWorldFrame*, Vec3f*, Vec3f*, int*);
     HOOKKIT_HOOK(onLayerTrackTerrain, 0x004F66C0, hookkit::Conv::eThiscall, int, CGWorldFrame*, TerrainClickEvent*);
     // x, y, filter, out
     HOOKKIT_HOOK(hitTestPoint, 0x004F9DA0, hookkit::Conv::eThiscall, HitTestKind, CGWorldFrame*, float, float, uint32_t,
         HitTestResult*);
-    // acts on default_action_hit_
     HOOKKIT_HOOK(performDefaultAction, 0x004F7880, hookkit::Conv::eThiscall, int, CGWorldFrame*, ClickButton);
 
     HOOKKIT_HOOK_HANDLE(handleNameplateLeftClick, 0x005274F0, hookkit::Conv::eCdecl, int, guid_t);
     HOOKKIT_HOOK_HANDLE(handleNameplateRightClick, 0x005277B0, hookkit::Conv::eCdecl, int, guid_t);
 
-    // HitTestWorldMouseOver's two traces: drawn, then collision up to its hit
     static bool pickWorld(
         Vec3f from, Vec3f to, uint32_t drawn_flags, uint32_t collision_flags, Vec3f& hit, guid_t& object) {
         float dist = 0.0f;
@@ -240,7 +234,6 @@ public:
         return true;
     }
 
-    // only a transport's guid travels: pos is local to it and world for any other object
     static void leftClickTerrain(guid_t guid, const Vec3f& pos) {
         TerrainClickEvent click{
             .guid = object_mgr::isTransportGuid(guid) ? guid : 0, .pos = pos, .button = eClickButtonLeft};
@@ -320,6 +313,7 @@ public:
     }
 };
 
+static_assert(offsetof(CGWorldFrame, depth_) == 0x80);
 static_assert(offsetof(CGWorldFrame, pending_action_id_) == 0x2D8);
 static_assert(offsetof(CGWorldFrame, default_action_hit_) == 0x2E0);
 static_assert(offsetof(CGWorldFrame, view_bottom_) == 0x330);

@@ -10,3 +10,4 @@
 *.exe  binary
 *.lib  binary
 *.png  binary
+*.tga  binary

@@ -25,4 +25,5 @@ public:
 
     // near clip, far clip, fov
     HOOKKIT_HOOK(ctor, 0x00607C20, hookkit::Conv::eThiscall, CSimpleCamera*, CSimpleCamera*, float, float, float);
+    HOOKKIT_HOOK(setFacing, 0x006080F0, hookkit::Conv::eThiscall, void, CSimpleCamera*, const Vec3f*);
 };

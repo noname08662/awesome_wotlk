@@ -1,11 +1,13 @@
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <iterator>
 
 #include "BaseTypes.h"
 
 #include "Character/CharacterEnums.h"
+#include "DB/ClientDB.h"
 #include "ObjectManager/ObjectManagerEnums.h"
 
 struct CharSectionsRec {
@@ -39,6 +41,7 @@ struct LockRec {
 
     // index[] of an eLockKeySkill entry (LockType.dbc)
     enum SkillType : int {
+        eLockSkillNone = 0,
         eLockSkillHerbalism = 2,
         eLockSkillMining = 3,
     };
@@ -49,14 +52,16 @@ struct LockRec {
     int skill[8];
     int action[8];
 
-    bool isGatheringLock() const {
+    SkillType gatheringSkill() const {
         for (size_t i = 0; i < std::size(type); ++i) {
             if (type[i] == eLockKeySkill && (index[i] == eLockSkillHerbalism || index[i] == eLockSkillMining)) {
-                return true;
+                return static_cast<SkillType>(index[i]);
             }
         }
-        return false;
+        return eLockSkillNone;
     }
+
+    bool isGatheringLock() const { return gatheringSkill() != eLockSkillNone; }
 };
 
 struct ItemCacheRec {
@@ -170,10 +175,28 @@ struct ItemDisplayInfoRec {
 };
 
 struct SpellRec {
+    enum PreventionType : uint32_t {
+        ePreventionNone = 0,
+        ePreventionSilence = 1,
+        ePreventionPacify = 2,
+    };
+
+    enum Effect : int32_t {
+        eEffectTeleportUnits = 5,
+        eEffectOpenLock = 33,
+        eEffectTriggerSpell = 64,
+    };
+
     using HasShapeshiftFlagT = bool (*)(SpellRec*);
     inline static auto has_shapeshift_flag_fn = reinterpret_cast<HasShapeshiftFlagT>(0x00800950);
 
     bool hasShapeshiftFlag() { return has_shapeshift_flag_fn(this); }
+
+    bool hasEffect(Effect type) const { return std::ranges::find(effect, type) != std::end(effect); }
+
+    static bool getRecord(uint32_t id, SpellRec* out) {
+        return id != 0 && client_db::getLocalizedRowById<SpellRec>("spell", id, out);
+    }
 
     uint32_t id;
     uint32_t category;
@@ -395,6 +418,19 @@ struct CreatureModelDataRec {
 
 static_assert(sizeof(CreatureModelDataRec) == 0x70);
 
+struct AnimationDataRec {
+    uint32_t id;
+    const char* name;
+    uint32_t weapon_flags;
+    uint32_t body_flags;
+    uint32_t flags;
+    uint32_t fallback;
+    uint32_t behavior_id;
+    uint32_t behavior_tier;
+};
+
+static_assert(sizeof(AnimationDataRec) == 0x20);
+
 struct CreatureSoundDataRec {
     uint32_t id;
     uint32_t sound_exertion_id;
@@ -441,6 +477,7 @@ struct UnitBloodLevelsRec {
 static_assert(sizeof(UnitBloodLevelsRec) == 0x10);
 
 struct MapRec {
+    static constexpr uint32_t kInstanceBattleground = 3;
     static constexpr uint32_t kInstanceArena = 4;
 
     uint32_t id;

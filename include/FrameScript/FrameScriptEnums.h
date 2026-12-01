@@ -1,6 +1,6 @@
 #pragma once
 
-enum FrameScriptEvents {
+enum class FrameScriptEvents : int {
     eUnitPet = 0,
     eUnitPet1 = 2,
     eUnitTarget = 12,

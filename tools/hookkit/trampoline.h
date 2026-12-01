@@ -66,10 +66,13 @@ private:
 
 // lea <scratch>, [base + disp]; push <scratch>
 inline TrampolineStepHandle pushLea(Reg base, std::int32_t disp = 0) {
-    return TrampolineStepHandle{[base, disp](asmjit::x86::Assembler& a, const asmjit::x86::Gp& scratch) {
-        a.lea(scratch, asmjit::x86::ptr(detail::wildAbiMapReg(base), disp));
-        a.push(scratch);
-    }, 4};
+    return TrampolineStepHandle{
+        [base, disp](asmjit::x86::Assembler& a, const asmjit::x86::Gp& scratch) {
+            a.lea(scratch, asmjit::x86::ptr(detail::wildAbiMapReg(base), disp));
+            a.push(scratch);
+        },
+        4
+    };
 }
 
 // push reg
@@ -86,21 +89,27 @@ inline TrampolineStepHandle popReg(Reg reg) {
 
 // push reg... , in the given order
 template <typename... Regs>
-    requires(sizeof...(Regs) > 0) && (std::is_same_v<Regs, Reg> && ...) TrampolineStepHandle pushRegs(Regs... regs) {
-    return TrampolineStepHandle{[regs...](asmjit::x86::Assembler& a, const asmjit::x86::Gp&) {
-        (a.push(detail::wildAbiMapReg(regs)), ...);
-    }, static_cast<std::int32_t>(4 * sizeof...(Regs))};
+    requires(sizeof...(Regs) > 0) && (std::is_same_v<Regs, Reg> && ...)
+TrampolineStepHandle pushRegs(Regs... regs) {
+    return TrampolineStepHandle{
+        [regs...](asmjit::x86::Assembler& a, const asmjit::x86::Gp&) { (a.push(detail::wildAbiMapReg(regs)), ...); },
+        static_cast<std::int32_t>(4 * sizeof...(Regs))
+    };
 }
 
 // pop reg... , undoing a pushRegs()
 template <typename... Regs>
-    requires(sizeof...(Regs) > 0) && (std::is_same_v<Regs, Reg> && ...) TrampolineStepHandle popRegs(Regs... regs) {
+    requires(sizeof...(Regs) > 0) && (std::is_same_v<Regs, Reg> && ...)
+TrampolineStepHandle popRegs(Regs... regs) {
     const std::array<Reg, sizeof...(Regs)> ordered{regs...};
-    return TrampolineStepHandle{[ordered](asmjit::x86::Assembler& a, const asmjit::x86::Gp&) {
-        for (auto it = ordered.rbegin(); it != ordered.rend(); ++it) {
-            a.pop(detail::wildAbiMapReg(*it));
-        }
-    }, -static_cast<std::int32_t>(4 * ordered.size())};
+    return TrampolineStepHandle{
+        [ordered](asmjit::x86::Assembler& a, const asmjit::x86::Gp&) {
+            for (auto it = ordered.rbegin(); it != ordered.rend(); ++it) {
+                a.pop(detail::wildAbiMapReg(*it));
+            }
+        },
+        -static_cast<std::int32_t>(4 * ordered.size())
+    };
 }
 
 // push imm32
@@ -112,114 +121,178 @@ inline TrampolineStepHandle pushImm(std::int32_t value) {
 
 // push dword ptr [base + disp]
 inline TrampolineStepHandle pushMem(Reg base, std::int32_t disp = 0) {
-    return TrampolineStepHandle{[base, disp](asmjit::x86::Assembler& a, const asmjit::x86::Gp&) {
-        a.push(asmjit::x86::dword_ptr(detail::wildAbiMapReg(base), disp));
-    }, 4};
+    return TrampolineStepHandle{
+        [base, disp](asmjit::x86::Assembler& a, const asmjit::x86::Gp&) {
+            a.push(asmjit::x86::dword_ptr(detail::wildAbiMapReg(base), disp));
+        },
+        4
+    };
 }
+
+// dword ptr [addr]  (fixed absolute address, no base register), the *Abs steps' operand and raw()'s for one
+inline asmjit::x86::Mem absDword(std::uintptr_t addr) {
+    return asmjit::x86::dword_ptr(static_cast<std::uint64_t>(addr));
+}
+
+inline asmjit::x86::Mem absDword(const void* p) { return absDword(reinterpret_cast<std::uintptr_t>(p)); }
+
+// byte ptr [addr]  (fixed absolute address, no base register)
+inline asmjit::x86::Mem absByte(std::uintptr_t addr) { return asmjit::x86::byte_ptr(static_cast<std::uint64_t>(addr)); }
+
+inline asmjit::x86::Mem absByte(const void* p) { return absByte(reinterpret_cast<std::uintptr_t>(p)); }
 
 // push dword ptr [addr]  (fixed absolute address, no base register)
 inline TrampolineStepHandle pushAbs(std::uintptr_t addr) {
-    return TrampolineStepHandle{[addr](asmjit::x86::Assembler& a, const asmjit::x86::Gp&) {
-        a.push(asmjit::x86::dword_ptr(static_cast<std::uint64_t>(addr)));
-    }, 4};
+    return TrampolineStepHandle{
+        [addr](asmjit::x86::Assembler& a, const asmjit::x86::Gp&) { a.push(absDword(addr)); }, 4};
 }
 
 // add reg, imm32
 inline TrampolineStepHandle addReg(Reg reg, std::int32_t value) {
-    return TrampolineStepHandle{[reg, value](asmjit::x86::Assembler& a, const asmjit::x86::Gp&) {
-        a.add(detail::wildAbiMapReg(reg), asmjit::imm(value));
-    }, 0};
+    return TrampolineStepHandle{
+        [reg, value](asmjit::x86::Assembler& a, const asmjit::x86::Gp&) {
+            a.add(detail::wildAbiMapReg(reg), asmjit::imm(value));
+        },
+        0
+    };
 }
 
 // sub reg, imm32
 inline TrampolineStepHandle subReg(Reg reg, std::int32_t value) {
-    return TrampolineStepHandle{[reg, value](asmjit::x86::Assembler& a, const asmjit::x86::Gp&) {
-        a.sub(detail::wildAbiMapReg(reg), asmjit::imm(value));
-    }, 0};
+    return TrampolineStepHandle{
+        [reg, value](asmjit::x86::Assembler& a, const asmjit::x86::Gp&) {
+            a.sub(detail::wildAbiMapReg(reg), asmjit::imm(value));
+        },
+        0
+    };
 }
 
 // and reg, imm32
 inline TrampolineStepHandle andReg(Reg reg, std::int32_t mask) {
-    return TrampolineStepHandle{[reg, mask](asmjit::x86::Assembler& a, const asmjit::x86::Gp&) {
-        a.and_(detail::wildAbiMapReg(reg), asmjit::imm(mask));
-    }, 0};
+    return TrampolineStepHandle{
+        [reg, mask](asmjit::x86::Assembler& a, const asmjit::x86::Gp&) {
+            a.and_(detail::wildAbiMapReg(reg), asmjit::imm(mask));
+        },
+        0
+    };
 }
 
 // or reg, imm32
 inline TrampolineStepHandle orReg(Reg reg, std::int32_t mask) {
-    return TrampolineStepHandle{[reg, mask](asmjit::x86::Assembler& a, const asmjit::x86::Gp&) {
-        a.or_(detail::wildAbiMapReg(reg), asmjit::imm(mask));
-    }, 0};
+    return TrampolineStepHandle{
+        [reg, mask](asmjit::x86::Assembler& a, const asmjit::x86::Gp&) {
+            a.or_(detail::wildAbiMapReg(reg), asmjit::imm(mask));
+        },
+        0
+    };
 }
 
 // xor reg, imm32
 inline TrampolineStepHandle xorReg(Reg reg, std::int32_t mask) {
-    return TrampolineStepHandle{[reg, mask](asmjit::x86::Assembler& a, const asmjit::x86::Gp&) {
-        a.xor_(detail::wildAbiMapReg(reg), asmjit::imm(mask));
-    }, 0};
+    return TrampolineStepHandle{
+        [reg, mask](asmjit::x86::Assembler& a, const asmjit::x86::Gp&) {
+            a.xor_(detail::wildAbiMapReg(reg), asmjit::imm(mask));
+        },
+        0
+    };
 }
 
 // mov reg, imm32
 inline TrampolineStepHandle movRegImm(Reg reg, std::uint32_t value) {
-    return TrampolineStepHandle{[reg, value](asmjit::x86::Assembler& a, const asmjit::x86::Gp&) {
-        a.mov(detail::wildAbiMapReg(reg), asmjit::imm(value));
-    }, 0};
+    return TrampolineStepHandle{
+        [reg, value](asmjit::x86::Assembler& a, const asmjit::x86::Gp&) {
+            a.mov(detail::wildAbiMapReg(reg), asmjit::imm(value));
+        },
+        0
+    };
 }
 
 // mov reg, dword ptr [base + disp]
 inline TrampolineStepHandle movRegMem(Reg reg, Reg base, std::int32_t disp = 0) {
-    return TrampolineStepHandle{[reg, base, disp](asmjit::x86::Assembler& a, const asmjit::x86::Gp&) {
-        a.mov(detail::wildAbiMapReg(reg), asmjit::x86::dword_ptr(detail::wildAbiMapReg(base), disp));
-    }, 0};
+    return TrampolineStepHandle{
+        [reg, base, disp](asmjit::x86::Assembler& a, const asmjit::x86::Gp&) {
+            a.mov(detail::wildAbiMapReg(reg), asmjit::x86::dword_ptr(detail::wildAbiMapReg(base), disp));
+        },
+        0
+    };
 }
 
 // mov reg, dword ptr [addr]  (fixed absolute address, no base register)
 inline TrampolineStepHandle movRegAbs(Reg reg, std::uintptr_t addr) {
-    return TrampolineStepHandle{[reg, addr](asmjit::x86::Assembler& a, const asmjit::x86::Gp&) {
-        a.mov(detail::wildAbiMapReg(reg), asmjit::x86::dword_ptr(static_cast<std::uint64_t>(addr)));
-    }, 0};
+    return TrampolineStepHandle{
+        [reg, addr](
+            asmjit::x86::Assembler& a, const asmjit::x86::Gp&) { a.mov(detail::wildAbiMapReg(reg), absDword(addr)); },
+        0
+    };
 }
 
 // mov dst, src
 inline TrampolineStepHandle movRegReg(Reg dst, Reg src) {
-    return TrampolineStepHandle{[dst, src](asmjit::x86::Assembler& a, const asmjit::x86::Gp&) {
-        a.mov(detail::wildAbiMapReg(dst), detail::wildAbiMapReg(src));
-    }, 0};
+    return TrampolineStepHandle{
+        [dst, src](asmjit::x86::Assembler& a, const asmjit::x86::Gp&) {
+            a.mov(detail::wildAbiMapReg(dst), detail::wildAbiMapReg(src));
+        },
+        0
+    };
 }
 
 // mov dword ptr [base + disp], reg
 inline TrampolineStepHandle movMemReg(Reg base, std::int32_t disp, Reg src) {
-    return TrampolineStepHandle{[base, disp, src](asmjit::x86::Assembler& a, const asmjit::x86::Gp&) {
-        a.mov(asmjit::x86::dword_ptr(detail::wildAbiMapReg(base), disp), detail::wildAbiMapReg(src));
-    }, 0};
+    return TrampolineStepHandle{
+        [base, disp, src](asmjit::x86::Assembler& a, const asmjit::x86::Gp&) {
+            a.mov(asmjit::x86::dword_ptr(detail::wildAbiMapReg(base), disp), detail::wildAbiMapReg(src));
+        },
+        0
+    };
 }
 
 // mov dword ptr [base + disp], imm32
 inline TrampolineStepHandle movMemImm(Reg base, std::int32_t disp, std::uint32_t value) {
-    return TrampolineStepHandle{[base, disp, value](asmjit::x86::Assembler& a, const asmjit::x86::Gp&) {
-        a.mov(asmjit::x86::dword_ptr(detail::wildAbiMapReg(base), disp), asmjit::imm(value));
-    }, 0};
+    return TrampolineStepHandle{
+        [base, disp, value](asmjit::x86::Assembler& a, const asmjit::x86::Gp&) {
+            a.mov(asmjit::x86::dword_ptr(detail::wildAbiMapReg(base), disp), asmjit::imm(value));
+        },
+        0
+    };
 }
 
 // mov dword ptr [addr], reg  (fixed absolute address, no base register)
 inline TrampolineStepHandle movAbsReg(std::uintptr_t addr, Reg src) {
-    return TrampolineStepHandle{[addr, src](asmjit::x86::Assembler& a, const asmjit::x86::Gp&) {
-        a.mov(asmjit::x86::dword_ptr(static_cast<std::uint64_t>(addr)), detail::wildAbiMapReg(src));
-    }, 0};
+    return TrampolineStepHandle{
+        [addr, src](
+            asmjit::x86::Assembler& a, const asmjit::x86::Gp&) { a.mov(absDword(addr), detail::wildAbiMapReg(src)); },
+        0
+    };
+}
+
+// or dword ptr [base + disp], imm32
+inline TrampolineStepHandle orMemImm(Reg base, std::int32_t disp, std::uint32_t mask) {
+    return TrampolineStepHandle{
+        [base, disp, mask](asmjit::x86::Assembler& a, const asmjit::x86::Gp&) {
+            a.or_(asmjit::x86::dword_ptr(detail::wildAbiMapReg(base), disp), asmjit::imm(mask));
+        },
+        0
+    };
 }
 
 // lea reg, [base + disp]
 inline TrampolineStepHandle leaReg(Reg reg, Reg base, std::int32_t disp = 0) {
-    return TrampolineStepHandle{[reg, base, disp](asmjit::x86::Assembler& a, const asmjit::x86::Gp&) {
-        a.lea(detail::wildAbiMapReg(reg), asmjit::x86::ptr(detail::wildAbiMapReg(base), disp));
-    }, 0};
+    return TrampolineStepHandle{
+        [reg, base, disp](asmjit::x86::Assembler& a, const asmjit::x86::Gp&) {
+            a.lea(detail::wildAbiMapReg(reg), asmjit::x86::ptr(detail::wildAbiMapReg(base), disp));
+        },
+        0
+    };
 }
 
 // cmp dword ptr [base + disp], imm32
 inline TrampolineStepHandle cmpMemImm(Reg base, std::int32_t disp, std::int32_t value) {
-    return TrampolineStepHandle{[base, disp, value](asmjit::x86::Assembler& a, const asmjit::x86::Gp&) {
-        a.cmp(asmjit::x86::dword_ptr(detail::wildAbiMapReg(base), disp), asmjit::imm(value));
-    }, 0};
+    return TrampolineStepHandle{
+        [base, disp, value](asmjit::x86::Assembler& a, const asmjit::x86::Gp&) {
+            a.cmp(asmjit::x86::dword_ptr(detail::wildAbiMapReg(base), disp), asmjit::imm(value));
+        },
+        0
+    };
 }
 
 // cmp byte ptr [base + disp], <low byte of src>
@@ -227,9 +300,18 @@ inline TrampolineStepHandle cmpMemReg8(Reg base, std::int32_t disp, Reg src) {
     assert((src == Reg::eAx || src == Reg::eCx || src == Reg::eDx || src == Reg::eBx) &&
         "hookkit: cmpMemReg8: only eax/ecx/edx/ebx have an addressable low byte in 32-bit mode -- "
         "sil/dil/spl/bpl need a REX prefix, which doesn't exist on x86");
-    return TrampolineStepHandle{[base, disp, src](asmjit::x86::Assembler& a, const asmjit::x86::Gp&) {
-        a.cmp(asmjit::x86::byte_ptr(detail::wildAbiMapReg(base), disp), detail::wildAbiMapReg(src).r8_lo());
-    }, 0};
+    return TrampolineStepHandle{
+        [base, disp, src](asmjit::x86::Assembler& a, const asmjit::x86::Gp&) {
+            a.cmp(asmjit::x86::byte_ptr(detail::wildAbiMapReg(base), disp), detail::wildAbiMapReg(src).r8_lo());
+        },
+        0
+    };
+}
+
+// cmp byte ptr [p], imm8
+inline TrampolineStepHandle cmpAbsImm8(const std::uint8_t* p, std::uint8_t value) {
+    return TrampolineStepHandle{
+        [p, value](asmjit::x86::Assembler& a, const asmjit::x86::Gp&) { a.cmp(absByte(p), asmjit::imm(value)); }, 0};
 }
 
 // push all general-purpose registers
@@ -254,18 +336,24 @@ inline TrampolineStepHandle popfdStep() {
 
 // push all general-purpose registers, then EFLAGS
 inline TrampolineStepHandle pushAllStep() {
-    return TrampolineStepHandle{[](asmjit::x86::Assembler& a, const asmjit::x86::Gp&) {
-        a.pushad();
-        a.pushfd();
-    }, 0};
+    return TrampolineStepHandle{
+        [](asmjit::x86::Assembler& a, const asmjit::x86::Gp&) {
+            a.pushad();
+            a.pushfd();
+        },
+        0
+    };
 }
 
 // pop EFLAGS, then all general-purpose registers -- undoes pushAllStep()
 inline TrampolineStepHandle popAllStep() {
-    return TrampolineStepHandle{[](asmjit::x86::Assembler& a, const asmjit::x86::Gp&) {
-        a.popfd();
-        a.popad();
-    }, 0};
+    return TrampolineStepHandle{
+        [](asmjit::x86::Assembler& a, const asmjit::x86::Gp&) {
+            a.popfd();
+            a.popad();
+        },
+        0
+    };
 }
 
 // fld1
@@ -275,54 +363,103 @@ inline TrampolineStepHandle fld1Step() {
 
 // fld dword ptr [base + disp]
 inline TrampolineStepHandle fldMem(Reg base, std::int32_t disp = 0) {
-    return TrampolineStepHandle{[base, disp](asmjit::x86::Assembler& a, const asmjit::x86::Gp&) {
-        a.fld(asmjit::x86::dword_ptr(detail::wildAbiMapReg(base), disp));
-    }, 0};
+    return TrampolineStepHandle{
+        [base, disp](asmjit::x86::Assembler& a, const asmjit::x86::Gp&) {
+            a.fld(asmjit::x86::dword_ptr(detail::wildAbiMapReg(base), disp));
+        },
+        0
+    };
+}
+
+// fld st(i)  (fldSt(0) duplicates the top)
+inline TrampolineStepHandle fldSt(std::uint32_t i) {
+    return TrampolineStepHandle{
+        [i](asmjit::x86::Assembler& a, const asmjit::x86::Gp&) { a.fld(asmjit::x86::st(i)); }, 0};
+}
+
+// fadd dword ptr [p]  (st0 += *p)
+inline TrampolineStepHandle faddAbs(const float* p) {
+    return TrampolineStepHandle{[p](asmjit::x86::Assembler& a, const asmjit::x86::Gp&) { a.fadd(absDword(p)); }, 0};
+}
+
+// fsub dword ptr [p]  (st0 -= *p)
+inline TrampolineStepHandle fsubAbs(const float* p) {
+    return TrampolineStepHandle{[p](asmjit::x86::Assembler& a, const asmjit::x86::Gp&) { a.fsub(absDword(p)); }, 0};
+}
+
+// faddp st(i), st0  (st(i) += st0, then pop)
+inline TrampolineStepHandle faddpSt(std::uint32_t i) {
+    return TrampolineStepHandle{
+        [i](asmjit::x86::Assembler& a, const asmjit::x86::Gp&) { a.faddp(asmjit::x86::st(i)); }, 0};
+}
+
+// fmulp st(i), st0  (st(i) *= st0, then pop)
+inline TrampolineStepHandle fmulpSt(std::uint32_t i) {
+    return TrampolineStepHandle{
+        [i](asmjit::x86::Assembler& a, const asmjit::x86::Gp&) { a.fmulp(asmjit::x86::st(i)); }, 0};
 }
 
 // fild dword ptr [base + disp]  (integer-to-float load)
 inline TrampolineStepHandle fildMem(Reg base, std::int32_t disp = 0) {
-    return TrampolineStepHandle{[base, disp](asmjit::x86::Assembler& a, const asmjit::x86::Gp&) {
-        a.fild(asmjit::x86::dword_ptr(detail::wildAbiMapReg(base), disp));
-    }, 0};
+    return TrampolineStepHandle{
+        [base, disp](asmjit::x86::Assembler& a, const asmjit::x86::Gp&) {
+            a.fild(asmjit::x86::dword_ptr(detail::wildAbiMapReg(base), disp));
+        },
+        0
+    };
 }
 
 // fld qword ptr [base + disp]  (double-precision load)
 inline TrampolineStepHandle fldMemDouble(Reg base, std::int32_t disp = 0) {
-    return TrampolineStepHandle{[base, disp](asmjit::x86::Assembler& a, const asmjit::x86::Gp&) {
-        a.fld(asmjit::x86::qword_ptr(detail::wildAbiMapReg(base), disp));
-    }, 0};
+    return TrampolineStepHandle{
+        [base, disp](asmjit::x86::Assembler& a, const asmjit::x86::Gp&) {
+            a.fld(asmjit::x86::qword_ptr(detail::wildAbiMapReg(base), disp));
+        },
+        0
+    };
 }
 
 // fstp dword ptr [base + disp]  (single-precision pop-store)
 inline TrampolineStepHandle fstpMem(Reg base, std::int32_t disp = 0) {
-    return TrampolineStepHandle{[base, disp](asmjit::x86::Assembler& a, const asmjit::x86::Gp&) {
-        a.fstp(asmjit::x86::dword_ptr(detail::wildAbiMapReg(base), disp));
-    }, 0};
+    return TrampolineStepHandle{
+        [base, disp](asmjit::x86::Assembler& a, const asmjit::x86::Gp&) {
+            a.fstp(asmjit::x86::dword_ptr(detail::wildAbiMapReg(base), disp));
+        },
+        0
+    };
 }
 
 // fstp qword ptr [base + disp]  (double-precision pop-store)
 inline TrampolineStepHandle fstpMemDouble(Reg base, std::int32_t disp = 0) {
-    return TrampolineStepHandle{[base, disp](asmjit::x86::Assembler& a, const asmjit::x86::Gp&) {
-        a.fstp(asmjit::x86::qword_ptr(detail::wildAbiMapReg(base), disp));
-    }, 0};
+    return TrampolineStepHandle{
+        [base, disp](asmjit::x86::Assembler& a, const asmjit::x86::Gp&) {
+            a.fstp(asmjit::x86::qword_ptr(detail::wildAbiMapReg(base), disp));
+        },
+        0
+    };
 }
 
 // call <addr>
 inline TrampolineStepHandle callTo(std::uintptr_t addr, std::int32_t clean_bytes = 0) {
-    return TrampolineStepHandle{[addr, clean_bytes](asmjit::x86::Assembler& a, const asmjit::x86::Gp& scratch) {
-        a.mov(scratch, asmjit::imm(addr));
-        a.call(scratch);
-        if (clean_bytes > 0) { a.add(asmjit::x86::esp, clean_bytes); }
-    }, -clean_bytes};
+    return TrampolineStepHandle{
+        [addr, clean_bytes](asmjit::x86::Assembler& a, const asmjit::x86::Gp& scratch) {
+            a.mov(scratch, asmjit::imm(addr));
+            a.call(scratch);
+            if (clean_bytes > 0) { a.add(asmjit::x86::esp, clean_bytes); }
+        },
+        -clean_bytes
+    };
 }
 
 // call <reg>
 inline TrampolineStepHandle callReg(Reg reg, std::int32_t clean_bytes = 0) {
-    return TrampolineStepHandle{[reg, clean_bytes](asmjit::x86::Assembler& a, const asmjit::x86::Gp&) {
-        a.call(detail::wildAbiMapReg(reg));
-        if (clean_bytes > 0) { a.add(asmjit::x86::esp, clean_bytes); }
-    }, -clean_bytes};
+    return TrampolineStepHandle{
+        [reg, clean_bytes](asmjit::x86::Assembler& a, const asmjit::x86::Gp&) {
+            a.call(detail::wildAbiMapReg(reg));
+            if (clean_bytes > 0) { a.add(asmjit::x86::esp, clean_bytes); }
+        },
+        -clean_bytes
+    };
 }
 
 // raw escape hatch
@@ -333,16 +470,16 @@ TrampolineStepHandle raw(Fn&& fn, std::int32_t push_delta = 0) {
 
 // raw() for a callable that takes only the Assembler
 template <typename Fn>
-requires std::is_invocable_v<Fn, asmjit::x86::Assembler&> TrampolineStepHandle rawA(
-    Fn&& fn, std::int32_t push_delta = 0) {
+    requires std::is_invocable_v<Fn, asmjit::x86::Assembler&>
+TrampolineStepHandle rawA(Fn&& fn, std::int32_t push_delta = 0) {
     return raw([f = std::forward<Fn>(fn)](asmjit::x86::Assembler& a, const asmjit::x86::Gp&) { f(a); }, push_delta);
 }
 
 class TrampolineEpilogue {
 public:
     template <typename Fn>
-    requires(!std::is_same_v<std::decay_t<Fn>, TrampolineEpilogue>) explicit TrampolineEpilogue(Fn&& fn)
-        : emit_(std::forward<Fn>(fn)) {}
+        requires(!std::is_same_v<std::decay_t<Fn>, TrampolineEpilogue>)
+    explicit TrampolineEpilogue(Fn&& fn) : emit_(std::forward<Fn>(fn)) {}
 
     void emit(asmjit::x86::Assembler& a, const asmjit::x86::Gp& scratch) const { emit_(a, scratch); }
 
@@ -447,13 +584,15 @@ inline TrampolineEpilogue branchImpl(
 
 // steps emitted by an epilogue do not count toward the builder's pushedBytes()
 template <typename... Steps>
-    requires(sizeof...(Steps) > 0) &&
-    TrampolineSteps<Steps...> TrampolineEpilogue withSteps(TrampolineEpilogue ep, Steps&&... steps) {
-    return TrampolineEpilogue{[ep = std::move(ep), list = detail::makeSharedStepList(std::forward<Steps>(steps)...)](
-                                  asmjit::x86::Assembler& a, const asmjit::x86::Gp& scratch) {
-        detail::emitStepList(list, a, scratch);
-        ep.emit(a, scratch);
-    }};
+    requires(sizeof...(Steps) > 0) && TrampolineSteps<Steps...>
+TrampolineEpilogue withSteps(TrampolineEpilogue ep, Steps&&... steps) {
+    return TrampolineEpilogue{
+        [ep = std::move(ep), list = detail::makeSharedStepList(std::forward<Steps>(steps)...)](
+            asmjit::x86::Assembler& a, const asmjit::x86::Gp& scratch) {
+            detail::emitStepList(list, a, scratch);
+            ep.emit(a, scratch);
+        }
+    };
 }
 
 // jmp <fixed address>, via push imm32
@@ -466,8 +605,8 @@ inline TrampolineEpilogue jmpTo(std::uintptr_t addr) {
 
 // jmp <fixed address> after the given steps; a flag-setting replay reaches `addr` with its flags intact
 template <typename... Steps>
-    requires(sizeof...(Steps) > 0) &&
-    TrampolineSteps<Steps...> TrampolineEpilogue jmpTo(std::uintptr_t addr, Steps&&... steps) {
+    requires(sizeof...(Steps) > 0) && TrampolineSteps<Steps...>
+TrampolineEpilogue jmpTo(std::uintptr_t addr, Steps&&... steps) {
     return withSteps(jmpTo(addr), std::forward<Steps>(steps)...);
 }
 
@@ -478,7 +617,8 @@ inline TrampolineEpilogue jmpReg(Reg reg) {
 }
 
 template <typename... Steps>
-    requires(sizeof...(Steps) > 0) && TrampolineSteps<Steps...> TrampolineEpilogue jmpReg(Reg reg, Steps&&... steps) {
+    requires(sizeof...(Steps) > 0) && TrampolineSteps<Steps...>
+TrampolineEpilogue jmpReg(Reg reg, Steps&&... steps) {
     return withSteps(jmpReg(reg), std::forward<Steps>(steps)...);
 }
 
@@ -488,7 +628,8 @@ inline TrampolineEpilogue ret() {
 }
 
 template <typename... Steps>
-    requires(sizeof...(Steps) > 0) && TrampolineSteps<Steps...> TrampolineEpilogue ret(Steps&&... steps) {
+    requires(sizeof...(Steps) > 0) && TrampolineSteps<Steps...>
+TrampolineEpilogue ret(Steps&&... steps) {
     return withSteps(ret(), std::forward<Steps>(steps)...);
 }
 
@@ -498,43 +639,46 @@ inline TrampolineEpilogue retN(std::int32_t bytes) {
 }
 
 template <typename... Steps>
-    requires(sizeof...(Steps) > 0) &&
-    TrampolineSteps<Steps...> TrampolineEpilogue retN(std::int32_t bytes, Steps&&... steps) {
+    requires(sizeof...(Steps) > 0) && TrampolineSteps<Steps...>
+TrampolineEpilogue retN(std::int32_t bytes, Steps&&... steps) {
     return withSteps(retN(bytes), std::forward<Steps>(steps)...);
 }
 
 template <typename... Steps>
-requires TrampolineSteps<Steps...> TrampolineEpilogue branchOnFlags(
-    Cond cc, TrampolineEpilogue taken, TrampolineEpilogue untaken, Steps&&... shared) {
+    requires TrampolineSteps<Steps...>
+TrampolineEpilogue branchOnFlags(Cond cc, TrampolineEpilogue taken, TrampolineEpilogue untaken, Steps&&... shared) {
     return detail::branchImpl(detail::FlagSetter{}, cc, std::move(taken), std::move(untaken),
         detail::makeSharedStepList(std::forward<Steps>(shared)...));
 }
 
 // test <result>, <result>; then nonzero -> `nonzero`, zero -> `zero`.
 template <typename... Steps>
-requires TrampolineSteps<Steps...> TrampolineEpilogue branchOnResult(
+    requires TrampolineSteps<Steps...>
+TrampolineEpilogue branchOnResult(
     ResultWidth width, TrampolineEpilogue nonzero, TrampolineEpilogue zero, Steps&&... shared) {
     return detail::branchImpl(detail::FlagSetter{detail::FlagSource::eTest, width}, Cond::kNotZero, std::move(nonzero),
         std::move(zero), detail::makeSharedStepList(std::forward<Steps>(shared)...));
 }
 
 template <typename... Steps>
-requires TrampolineSteps<Steps...> TrampolineEpilogue branchOnResult(
-    TrampolineEpilogue nonzero, TrampolineEpilogue zero, Steps&&... shared) {
+    requires TrampolineSteps<Steps...>
+TrampolineEpilogue branchOnResult(TrampolineEpilogue nonzero, TrampolineEpilogue zero, Steps&&... shared) {
     return branchOnResult(ResultWidth::eDword, std::move(nonzero), std::move(zero), std::forward<Steps>(shared)...);
 }
 
 // cmp <result>, value; then `cc` read against that comparison
 // (Cond::kEqual, Cond::kSignedLT, Cond::kUnsignedGE, ...).
 template <typename... Steps>
-requires TrampolineSteps<Steps...> TrampolineEpilogue branchOnResultCmp(ResultWidth width, Cond cc, std::int32_t value,
-    TrampolineEpilogue taken, TrampolineEpilogue untaken, Steps&&... shared) {
+    requires TrampolineSteps<Steps...>
+TrampolineEpilogue branchOnResultCmp(ResultWidth width, Cond cc, std::int32_t value, TrampolineEpilogue taken,
+    TrampolineEpilogue untaken, Steps&&... shared) {
     return detail::branchImpl(detail::FlagSetter{detail::FlagSource::eCmp, width, value}, cc, std::move(taken),
         std::move(untaken), detail::makeSharedStepList(std::forward<Steps>(shared)...));
 }
 
 template <typename... Steps>
-requires TrampolineSteps<Steps...> TrampolineEpilogue branchOnResultCmp(
+    requires TrampolineSteps<Steps...>
+TrampolineEpilogue branchOnResultCmp(
     Cond cc, std::int32_t value, TrampolineEpilogue taken, TrampolineEpilogue untaken, Steps&&... shared) {
     return branchOnResultCmp(
         ResultWidth::eDword, cc, value, std::move(taken), std::move(untaken), std::forward<Steps>(shared)...);
@@ -546,33 +690,35 @@ struct ResultCase {
 };
 
 template <typename... Steps>
-requires TrampolineSteps<Steps...> TrampolineEpilogue switchOnResult(
+    requires TrampolineSteps<Steps...>
+TrampolineEpilogue switchOnResult(
     ResultWidth width, std::vector<ResultCase> cases, TrampolineEpilogue fallback, Steps&&... shared) {
     return TrampolineEpilogue{
         [width, cases = std::make_shared<const std::vector<ResultCase>>(std::move(cases)),
             fallback = std::move(fallback), list = detail::makeSharedStepList(std::forward<Steps>(shared)...)](
             asmjit::x86::Assembler& a, const asmjit::x86::Gp& scratch) {
-        const asmjit::x86::Gp result = detail::resultReg(width);
-        std::vector<asmjit::Label> arms;
-        arms.reserve(cases->size());
-        for (const auto& [value, epilogue] : *cases) {
-            arms.push_back(a.new_label());
-            a.cmp(result, asmjit::imm(value));
-            a.je(arms.back());
-        }
-        detail::emitStepList(list, a, scratch);
-        fallback.emit(a, scratch);
-        for (std::size_t i = 0; i < cases->size(); ++i) {
-            a.bind(arms[i]);
+            const asmjit::x86::Gp result = detail::resultReg(width);
+            std::vector<asmjit::Label> arms;
+            arms.reserve(cases->size());
+            for (const auto& [value, epilogue] : *cases) {
+                arms.push_back(a.new_label());
+                a.cmp(result, asmjit::imm(value));
+                a.je(arms.back());
+            }
             detail::emitStepList(list, a, scratch);
-            (*cases)[i].epilogue.emit(a, scratch);
+            fallback.emit(a, scratch);
+            for (std::size_t i = 0; i < cases->size(); ++i) {
+                a.bind(arms[i]);
+                detail::emitStepList(list, a, scratch);
+                (*cases)[i].epilogue.emit(a, scratch);
+            }
         }
-    }};
+    };
 }
 
 template <typename... Steps>
-requires TrampolineSteps<Steps...> TrampolineEpilogue switchOnResult(
-    std::vector<ResultCase> cases, TrampolineEpilogue fallback, Steps&&... shared) {
+    requires TrampolineSteps<Steps...>
+TrampolineEpilogue switchOnResult(std::vector<ResultCase> cases, TrampolineEpilogue fallback, Steps&&... shared) {
     return switchOnResult(ResultWidth::eDword, std::move(cases), std::move(fallback), std::forward<Steps>(shared)...);
 }
 
@@ -706,14 +852,16 @@ private:
 // eax/ecx/edx are clobbered exactly as the original call would; one trampoline is JIT-built per Fn
 template <typename Tag, std::uintptr_t Site, typename Callee, std::uintptr_t Skip = 0, std::int32_t Clean = 0>
 struct CallsiteHook : Hook<Tag, Site, Conv::eCdecl, void> {
-    static_assert(Clean >= 0, "hookkit: CallsiteHook: Clean is a byte count popped off the stack, it can't be negative");
+    static_assert(
+        Clean >= 0, "hookkit: CallsiteHook: Clean is a byte count popped off the stack, it can't be negative");
 
     using CalleeHook = Callee;
     static constexpr std::uintptr_t kResume = Site + 5 + Skip;
 
     template <const auto& Fn>
     static void* staticDetour() {
-        [[maybe_unused]] static const bool verified = verifySite();
+        [[maybe_unused]]
+        static const bool verified = verifySite();
         static void* const built = CallsiteTrampolineBuilder{}.assertOnBuildFailure().build(
             reinterpret_cast<std::uintptr_t>(&Callee::Descriptor::template detour<Fn>), jmpTo(kResume), Clean);
         return built;

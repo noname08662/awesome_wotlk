@@ -89,6 +89,21 @@ ACVar.Skins.ElvUI = function()
                     end
                 end
             end
+
+        elseif cvarDef.type == "flags" then
+            if cvarDef.flags then
+                for i = 1, #cvarDef.flags do
+                    local check = _G[PREFIX..name.."Flag"..i]
+                    if check and not check.__elvSkinned then
+                        S:HandleCheckBox(check, true)
+                        if check.label then
+                            check.label:ClearAllPoints()
+                            check.label:SetPoint("TOPLEFT", check, "TOPRIGHT", 5, -2)
+                        end
+                        check.__elvSkinned = true
+                    end
+                end
+            end
         end
     end
 

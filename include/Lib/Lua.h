@@ -48,6 +48,9 @@ constexpr int upvalueIndex(int i) { return kGlobalsindex - i; }
 using FnLuaLChecktype = void (*)(LuaState*, int, int);
 using FnLuaLChecklstring = const char* (*)(LuaState*, int, size_t*);
 using FnLuaLChecknumber = LuaNumber (*)(LuaState*, int);
+using FnLuaLOptnumber = LuaNumber (*)(LuaState*, int, LuaNumber);
+using FnLuaLArgerror = int (*)(LuaState*, int, const char*);
+using FnLuaIsnumber = int (*)(LuaState*, int);
 using FnLuaTouserdata = void* (*)(LuaState*, int);
 using FnLuaTonumber = double (*)(LuaState*, int);
 using FnLuaTolstring = const char* (*)(LuaState*, int, size_t*);
@@ -108,6 +111,16 @@ inline const char* checkLString(LuaState* l, int idx, size_t* len) {
 }
 
 inline LuaNumber checkNumber(LuaState* l, int idx) { return reinterpret_cast<FnLuaLChecknumber>(0x0084FAB0)(l, idx); }
+
+inline LuaNumber optNumber(LuaState* l, int idx, LuaNumber def) {
+    return reinterpret_cast<FnLuaLOptnumber>(0x0084FB30)(l, idx, def);
+}
+
+[[noreturn]]
+inline void argError(LuaState* l, int idx, const char* message) {
+    reinterpret_cast<FnLuaLArgerror>(0x0084F8B0)(l, idx, message);
+    std::unreachable();
+}
 
 inline void* toUserdata(LuaState* l, int idx) { return reinterpret_cast<FnLuaTouserdata>(0x0084E1C0)(l, idx); }
 
@@ -214,6 +227,8 @@ inline bool isNil(LuaState* l, int n) { return type(l, n) == kTNil; }
 inline bool isString(LuaState* l, int n) { return type(l, n) == kTString; }
 
 inline bool isNumber(LuaState* l, int n) { return type(l, n) == kTNumber; }
+
+inline bool isNumeric(LuaState* l, int n) { return reinterpret_cast<FnLuaIsnumber>(0x0084DF20)(l, n) != 0; }
 
 inline bool isBoolean(LuaState* l, int n) { return type(l, n) == kTBoolean; }
 

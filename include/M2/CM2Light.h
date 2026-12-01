@@ -1,5 +1,11 @@
 #pragma once
 
+#include <cstdint>
+
+#include "BaseTypes.h"
+
+#include "Math/Primitives.h"
+
 class CM2Scene;
 
 class CM2Light {

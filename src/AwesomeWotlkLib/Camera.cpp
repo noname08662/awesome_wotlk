@@ -2,339 +2,206 @@
 
 #include <corecrt_math_defines.h>
 
-#include <bit>
-#include <cmath>
 #include <cstddef>
+#include <cstdint>
+#include <string>
 
+#include "CameraActionCamCommand.h"
+#include "CameraIndirect.h"
+#include "CameraPort.h"
+#include "CameraSettings.h"
 #include "Extensions.h"
 
 #include "include/Camera/CGCamera.h"
-#include "include/M2/CM2Model.h"
-#include "include/M2/CM2Scene.h"
-#include "include/Map/CMapDoodadDef.h"
-#include "include/Math/Primitives.h"
+#include "include/Console/Console.h"
+#include "include/Game/CGGameUI.h"
+#include "include/Game/CGInputControl.h"
+#include "include/Lib/Lua.h"
 #include "include/ObjectManager/CGPlayer_C.h"
+#include "include/ObjectManager/CGUnit_C.h"
 #include "include/ObjectManager/ObjectManager.h"
-#include "include/ObjectManager/ObjectManagerEnums.h"
+#include "include/System/System.h"
 #include "include/Widget/CSimpleCamera.h"
-#include "include/World/CGWorldFrame.h"
 
-// since I wanted to experiment with access patterns and lifetime, this version is kind of cluttered
-// if you're looking for something easy, look for the older commits
-
+namespace camera {
 namespace {
-class CM2ModelExt : public CM2Model {
-public:
-    struct FadeState {
-        enum class Phase : uint8_t { eIdle, eFading, eCurrent };
+// cameraFov's default and range in its own units (fov = cvar * pi / 200 radians), not retail's
+constexpr float kFovDefault = 100.0f;
+constexpr float kFovMin = 90.0f;
+constexpr float kFovMax = 150.0f;
 
-        CM2ModelExt* fade_next = nullptr;
-        float original_alpha = 0.0f;
-        uint32_t grace_timer = 0;
-        Phase phase = Phase::eIdle;
-    };
+float fovRadians(float fov) { return static_cast<float>(M_PI / 200.0 * fov); }
 
-    static CM2ModelExt* of(CM2Model* model) { return reinterpret_cast<CM2ModelExt*>(model); }
-
-    [[nodiscard]]
-    FadeState& fade() const {
-        return *static_cast<FadeState*>(_alignment7C);
-    }
-
-    void fadeCreate() { _alignment7C = new FadeState{}; }
-
-    void fadeDestroy() {
-        delete &fade();
-        _alignment7C = nullptr;
-    }
-
-    void stepAlphaTo(float target) { fade_alpha_ += (target - fade_alpha_) * 0.25f; }
-
-    bool restoreAlpha(bool step) {
-        if (step) {
-            const float original_alpha = fade().original_alpha;
-            stepAlphaTo(original_alpha);
-            if (std::fabs(fade_alpha_ - original_alpha) >= 0.01f) { return false; }
-            fade_alpha_ = original_alpha;
-        }
-        fade_alpha_ = fade().original_alpha;
-        return true;
-    }
-};
-
-class CM2SceneExt : public CM2Scene {
-public:
-    static CM2SceneExt* of(CM2Scene* scene) { return reinterpret_cast<CM2SceneExt*>(scene); }
-
-    struct FadeState {
-        CM2ModelExt* fade_list = nullptr;
-        CM2ModelExt* pending_hit = nullptr;
-        void* raw_def = nullptr;
-        int active_fade_count = 0;
-        float actual_hit_dist = 1.0f;
-
-        void push(CM2ModelExt* model) {
-            CM2ModelExt::FadeState& state = model->fade();
-            state.fade_next = fade_list;
-            state.original_alpha = model->fade_alpha_;
-            state.phase = CM2ModelExt::FadeState::Phase::eFading;
-            fade_list = model;
-            ++active_fade_count;
-        }
-
-        void unlink(CM2ModelExt* prev, CM2ModelExt* node) {
-            CM2ModelExt::FadeState& state = node->fade();
-            if (prev != nullptr) {
-                prev->fade().fade_next = state.fade_next;
-            } else {
-                fade_list = state.fade_next;
-            }
-            state.fade_next = nullptr;
-            state.phase = CM2ModelExt::FadeState::Phase::eIdle;
-            --active_fade_count;
-        }
-
-        void clear() {
-            for (CM2ModelExt* model = fade_list; model != nullptr;) {
-                CM2ModelExt::FadeState& state = model->fade();
-                CM2ModelExt* next = state.fade_next;
-                model->restoreAlpha(false);
-                state = CM2ModelExt::FadeState{};
-                model = next;
-            }
-            fade_list = nullptr;
-            pending_hit = nullptr;
-            raw_def = nullptr;
-            active_fade_count = 0;
-            actual_hit_dist = 1.0f;
-        }
-    };
-
-    [[nodiscard]]
-    FadeState& fade() const {
-        return *reinterpret_cast<FadeState*>(last_hit_doodad_def_);
-    }
-
-    void fadeCreate() { last_hit_doodad_def_ = reinterpret_cast<CMapDoodadDef*>(new FadeState{}); }
-
-    void fadeDestroy() {
-        delete reinterpret_cast<FadeState*>(last_hit_doodad_def_);
-        last_hit_doodad_def_ = nullptr;
-    }
-};
-
-HOOKKIT_BIND(CM2Scene::ctor_hook, [](CM2Scene* self, CM2Cache* cache) {
-    CM2Scene* result = self->ctor(cache);
-    CM2SceneExt::of(result)->fadeCreate();
-    return result;
+HOOKKIT_BIND(CSimpleCamera::ctor_hook, [](CSimpleCamera* self, float near_clip, float far_clip, float) {
+    return self->ctor(near_clip, far_clip, fovRadians(extensions::console::kCvarRegistry->get<"cameraFov", float>()));
 });
 
-HOOKKIT_BIND(CM2Scene::dtor_hook, [](CM2Scene* self) {
-    CM2SceneExt::of(self)->fadeDestroy();
-    self->dtor();
+HOOKKIT_BIND(CGPlayer_C::shouldRender_hook, [](CGPlayer_C* self, uint32_t flags, int32_t* culled, int32_t* hidden) {
+    self->shouldRender(flags, culled, hidden);
+    if (self->getGuid() == object_mgr::getPlayerGuid()) { *hidden = 1; }
 });
 
-HOOKKIT_BIND(CM2Model::ctor_hook, [](CM2Model* self) {
-    CM2Model* result = self->ctor();
-    CM2ModelExt::of(result)->fadeCreate();
-    return result;
-});
-
-HOOKKIT_BIND(CM2Model::dtor_hook, [](CM2Model* self) {
-    CM2ModelExt* target = CM2ModelExt::of(self);
-    if (target->fade().phase != CM2ModelExt::FadeState::Phase::eIdle) {
-        CM2SceneExt* scenex = CM2SceneExt::of(CM2Scene::get());
-        CM2SceneExt::FadeState& scene_state = scenex->fade();
-        CM2ModelExt* prev = nullptr;
-        for (CM2ModelExt* node = scene_state.fade_list; node != nullptr;) {
-            CM2ModelExt* next = node->fade().fade_next;
-            if (node == target) {
-                scenex->fade().unlink(prev, node);
-                break;
-            }
-            prev = node;
-            node = next;
-        }
-    }
-    target->fadeDestroy();
-    self->dtor();
-});
-
-HOOKKIT_BIND(CGWorldFrame::getDoodadHitDetails_hook, [](WorldIntersectHitBuffer* buf, void* model_data) {
-    CM2SceneExt::FadeState& scene_state = CM2SceneExt::of(CM2Scene::get())->fade();
-    if (model_data != &scene_state) {
-        CGWorldFrame::getDoodadHitDetails{}(buf, model_data);
+HOOKKIT_BIND(CGUnit_C::applyAlpha_hook, [](CGUnit_C* self, uint32_t time) {
+    if (self->getGuid() != object_mgr::getPlayerGuid()) {
+        self->applyAlpha(time);
         return;
     }
-
-    auto* def = static_cast<CMapDoodadDef*>(scene_state.raw_def);
-    constexpr uint16_t kM2Kinds = CMapBaseObj::eKindM2Doodad | CMapBaseObj::eKindM2DoodadInWmo;
-    if (def == nullptr || (def->CMapBaseObj::flags_ & kM2Kinds) == 0) { return; }
-
-    CM2Model* root = def->model_;
-    if (root == nullptr) { return; }
-    while (root->attach_parent_ != nullptr) {
-        root = root->attach_parent_;
-    }
-    scene_state.pending_hit = CM2ModelExt::of(root);
+    const uint8_t alpha_scale = self->alpha_scale_;
+    self->alpha_scale_ = 0;
+    self->applyAlpha(time);
+    self->alpha_scale_ = alpha_scale;
 });
 
-HOOKKIT_NAMED_BIND_RAW(intersect_call, 0x006060E6, 0x00606103) {
-    const uintptr_t intersect =
-        HOOKKIT_LAMBDA_ADDR([](Vec3f* player_pos, Vec3f* camera_pos, Vec3f* hit_point, float* hit_distance,
-                                uint32_t hit_flags, WorldIntersectHitBuffer*) {
-            static WorldIntersectHitBuffer sentinel_buffer;
-
-            CM2SceneExt::FadeState& scene_state = CM2SceneExt::of(CM2Scene::get())->fade();
-            scene_state.pending_hit = nullptr;
-
-            bool result = CGWorldFrame::intersect{}(
-                player_pos, camera_pos, hit_point, hit_distance, hit_flags | 1u | 0x8000000u, &sentinel_buffer);
-
-            CM2ModelExt* hit_model = nullptr;
-            if (result) {
-                if (CM2ModelExt* model = scene_state.pending_hit) {
-                    hit_model = model;
-                    auto& fade_state = model->fade();
-                    if (fade_state.phase == CM2ModelExt::FadeState::Phase::eIdle) { scene_state.push(model); }
-
-                    model->stepAlphaTo(extensions::console::kCvarRegistry->ref<"cameraIndirectAlpha", float>());
-                    fade_state.grace_timer = 0;
-
-                    if (scene_state.actual_hit_dist < 1.0f) {
-                        *hit_distance = scene_state.actual_hit_dist;
-                    } else {
-                        result = false;
-                    }
-                } else {
-                    scene_state.actual_hit_dist = *hit_distance;
-                }
-            } else if (scene_state.fade_list == nullptr) {
-                return result;
-            } else {
-                scene_state.actual_hit_dist = 1.0f;
-            }
-
-            const uint32_t cleanup_timer = scene_state.active_fade_count + 1;
-            CM2ModelExt* prev = nullptr;
-            CM2ModelExt* model = scene_state.fade_list;
-            while (model != nullptr) {
-                auto& model_state = model->fade();
-                CM2ModelExt* next = model_state.fade_next;
-
-                if (model_state.grace_timer > cleanup_timer && model->restoreAlpha(true)) {
-                    scene_state.unlink(prev, model);
-                } else {
-                    if (hit_model == nullptr) {
-                        model_state.phase = CM2ModelExt::FadeState::Phase::eFading;
-                    } else if (model == hit_model) {
-                        model_state.phase = CM2ModelExt::FadeState::Phase::eCurrent;
-                    }
-                    ++model_state.grace_timer;
-                    prev = model;
-                }
-                model = next;
-            }
-            return result;
-        });
-    constexpr uintptr_t kJmp = intersect_call::target();
-    return CallsiteTrampolineBuilder{}
-        .assertOnBuildFailure()
-        .scratchReg(Reg::eCx)
-        .step(fld1Step())
-        .step(pushImm(0))
-        .step(andReg(Reg::eBx, ~1))
-        .step(pushReg(Reg::eBx))
-        .step(fstpMem(Reg::eBp, 0x18))
-        .step(pushLea(Reg::eBp, 0x18))   // hit dist
-        .step(pushLea(Reg::eBp, -0x48))  // hit point
-        .step(pushLea(Reg::eBp, -0x18))  // end
-        .step(pushLea(Reg::eBp, -0x24))  // start
-        .build(intersect, jmpTo(kJmp), 0);
-};
-
-HOOKKIT_NAMED_BIND_RAW(raycastModelsHit_site, 0x0081E0F5, 0x0081E0FB) {
-    constexpr auto kRawDefSlot = static_cast<std::int32_t>(offsetof(CM2SceneExt::FadeState, raw_def));
-    constexpr uintptr_t kJmp = raycastModelsHit_site::target();
-    return CallsiteTrampolineBuilder{}
-        .assertOnBuildFailure()
-        .step(movRegMem(Reg::eCx, Reg::eSi, 0x13C))  // last_hit_doodad_def_
-        .step(movMemReg(Reg::eCx, kRawDefSlot, Reg::eAx))
-        .build(jmpTo(kJmp));
-};
-
-HOOKKIT_NAMED_BIND_RAW(iterateCollisionList_site, 0x007A279D, {"jmpback", 0x007A27A5}, {"skip", 0x007A2943}) {
-    const uintptr_t verdict = HOOKKIT_LAMBDA_ADDR([](CMapDoodadDef* doodad_def, uint32_t flags) {
-        if ((flags & 0x8000000) == 0) { return 1; }
-        CM2Model* model = doodad_def->model_;
-        if (model == nullptr) { return 0; }
-        return CM2ModelExt::of(model)->fade().phase != CM2ModelExt::FadeState::Phase::eCurrent ? 1 : 0;
-    });
-    constexpr uintptr_t kJmpback = iterateCollisionList_site::target("jmpback");
-    constexpr uintptr_t kSkip = iterateCollisionList_site::target("skip");
-    return CallsiteTrampolineBuilder{}
-        .assertOnBuildFailure()
-        .scratchReg(Reg::eCx)
-        .step(movRegMem(Reg::eSi, Reg::eDx, 4))
-        .step(pushfdStep())
-        .step(pushRegs(Reg::eAx, Reg::eCx, Reg::eDx))
-        .step(pushMem(Reg::eBp, 0x0C))
-        .step(pushReg(Reg::eSi))
-        .build(verdict,
-            branchOnResult(jmpTo(kJmpback, cmpMemReg8(Reg::eSi, 0x25, Reg::eBx)), jmpTo(kSkip),
-                popRegs(Reg::eAx, Reg::eCx, Reg::eDx), popfdStep()),
-            8);
-};
-
-HOOKKIT_NAMED_BIND_RAW(iterateWorldObjCollisionList_site, 0x007A2A1C, {"jmpback", 0x007A2A23}, {"skip", 0x007A2A8A}) {
-    const uintptr_t verdict = HOOKKIT_LAMBDA_ADDR([](CM2Model* model, uint32_t flags) {
-        if ((flags & 0x8000000) == 0) { return 1; }
-        return CM2ModelExt::of(model)->fade().phase != CM2ModelExt::FadeState::Phase::eCurrent ? 1 : 0;
-    });
-    constexpr uintptr_t kJmpback = iterateWorldObjCollisionList_site::target("jmpback");
-    constexpr uintptr_t kSkip = iterateWorldObjCollisionList_site::target("skip");
-    return CallsiteTrampolineBuilder{}
-        .assertOnBuildFailure()
-        .scratchReg(Reg::eCx)
-        .step(pushMem(Reg::eBp, 0x0C))
-        .step(pushReg(Reg::eAx))
-        .build(verdict,
-            branchOnResult(
-                jmpTo(kJmpback, movRegMem(Reg::eAx, Reg::eBp, -0x68), cmpMemImm(Reg::eAx, 0x2D8, 0)), jmpTo(kSkip)));
-};
-
-HOOKKIT_BIND(CSimpleCamera::ctor_hook, [](CSimpleCamera* self, float near_clip, float far_clip, float fov) {
-    const auto f = extensions::console::kCvarRegistry->get<"cameraFov", float>();
-    fov = static_cast<float>(M_PI / 200.0 * f);
-    return self->ctor(near_clip, far_clip, fov);
-});
-}  // namespace
-
-namespace {
-void applyIndirectVisibility(int enabled) {
-    if ((enabled != 0) == intersect_call_hook::attached.load()) { return; }
-
-    hookkit::HookTransaction tx;
-    if (!tx) { return; }
-    if (enabled == 0) {
-        tx.detach(intersect_call_hook{}, CGWorldFrame::getDoodadHitDetails_hook{}, iterateCollisionList_site{},
-            iterateWorldObjCollisionList_site{});
-    } else {
-        tx.attach(intersect_call_hook{}, CGWorldFrame::getDoodadHitDetails_hook{}, iterateCollisionList_site{},
-            iterateWorldObjCollisionList_site{});
+int32_t actionCamCommand(const char*, const char* arguments) {
+    const camera_action_cam::ActionCamPreset* preset = camera_action_cam::findActionCamPreset(arguments);
+    if (preset == nullptr) {
+        camera_action_cam::actionCamHelp(
+            [](const std::string& line) { game_console::write{}(line.c_str(), game_console::Color::eDefault); });
+        return 1;
     }
-    if (tx.commit() != NO_ERROR) { return; }
-
-    if (enabled == 0) {
-        if (CM2Scene* scene = CM2Scene::get()) { CM2SceneExt::of(scene)->fade().clear(); }
+    for (size_t i = 0; i < camera_action_cam::kActionCamCVars.size(); ++i) {
+        if (const char* value = preset->values[i]) {
+            extensions::console::kCvarRegistry->set(camera_action_cam::kActionCamCVars[i], value);
+        }
     }
+    game_console::write{}(camera_action_cam::actionCamSetMessage(*preset).c_str(), game_console::Color::eDefault);
+    return 1;
 }
+
+// retail's Script_GetCameraZoom
+int luaGetCameraZoom(LuaState* l) {
+    const CGCamera* camera = CGCamera::get{}();
+    if (camera == nullptr) { return 0; }
+    lua::pushNumber(l, camera->smooth_distance_.target);
+    return 1;
+}
+
+// retail's Script_GetCameraFOVDefaults
+int luaGetCameraFOVDefaults(LuaState* l) {
+    lua::pushNumber(l, kFovDefault);
+    lua::pushNumber(l, kFovMin);
+    lua::pushNumber(l, kFovMax);
+    return 3;
+}
+
+// retail's Script_CenterCamera, on the clock 3.3.5a's camera eases run on
+int luaCenterCamera(LuaState*) {
+    constexpr float kPitch = 0.2617994f;
+    constexpr float kScale = 0.25f;
+    CGCamera* camera = CGCamera::get{}();
+    if (camera == nullptr) { return 0; }
+    const auto time = static_cast<uint32_t>(os::getAsyncTimeMs{}());
+    CGCamera::setDesiredPitchAngle{}(camera, kPitch, 0.0f, kScale, time);
+    float yaw = 0.0f;
+    if (camera->ignore_facing_refs_ > 0) {
+        CGUnit_C* unit = targetUnit(camera);
+        if (unit == nullptr) { return 0; }
+        yaw = camera->getChaseFacing(unit);
+    }
+    CGCamera::setDesiredYawAngle{}(camera, yaw, 0.0f, kScale, time);
+    return 0;
+}
+
+int luaOpenCamera(LuaState* l) {
+    lua::pushCFunction(l, luaGetCameraZoom);
+    lua::setGlobal(l, "GetCameraZoom");
+    lua::pushCFunction(l, luaGetCameraFOVDefaults);
+    lua::setGlobal(l, "GetCameraFOVDefaults");
+    lua::pushCFunction(l, luaCenterCamera);
+    lua::setGlobal(l, "CenterCamera");
+    return 0;
+}
+
+// retail's PLAYER_STARTED/STOPPED_MOVING, _LOOKING and _TURNING
+class InputEvents {
+public:
+    static void registerEvents() {
+        for (const Edge& edge : kEdges) {
+            extensions::console::kEventRegistry->add(edge.started);
+            extensions::console::kEventRegistry->add(edge.stopped);
+        }
+    }
+
+    // a /reload finds keys still held: nothing was fired for them in this UI
+    static void seed() {
+        const CGInputControl* input = CGInputControl::get{}();
+        last_ = input != nullptr ? read(input->control_flags_) : Reading{};
+    }
+
+    static void sync(const CGInputControl* input) {
+        if (!game_ui::isInWorld()) { return; }
+        for (const auto& [reading, started, stopped] : kEdges) {
+            const bool now = read(input->control_flags_).*reading;
+            bool& was = last_.*reading;
+            if (now == was) { continue; }
+            was = now;
+            extensions::console::kEventRegistry->fire(now ? started : stopped, "");
+        }
+    }
+
+private:
+    struct Reading {
+        bool moving;
+        bool looking;
+        bool turning;
+    };
+
+    struct Edge {
+        bool Reading::* reading;
+        const char* started;
+        const char* stopped;
+    };
+
+    static constexpr std::array<Edge, 3> kEdges = {{
+        {.reading = &Reading::moving, .started = "PLAYER_STARTED_MOVING", .stopped = "PLAYER_STOPPED_MOVING"},
+        {.reading = &Reading::looking, .started = "PLAYER_STARTED_LOOKING", .stopped = "PLAYER_STOPPED_LOOKING"},
+        {.reading = &Reading::turning, .started = "PLAYER_STARTED_TURNING", .stopped = "PLAYER_STOPPED_TURNING"},
+    }};
+
+    // moving is retail's CGInputControl::IsMoving on 3.3.5a's bits; looking and turning are 3.3.5a SetControlBit's
+    // camera and player look groups
+    static Reading read(uint32_t flags) {
+        constexpr uint32_t kMoves = CGInputControl::eMoveForward | CGInputControl::eMoveBackward |
+            CGInputControl::eStrafeLeft | CGInputControl::eStrafeRight | CGInputControl::eAutoRun |
+            CGInputControl::kTrackingFlags;
+        constexpr uint32_t kSteers =
+            CGInputControl::eTurnLeft | CGInputControl::eTurnRight | CGInputControl::eCameraOrSelect;
+        return {
+            .moving = (flags & kMoves) != 0 || ((flags & kSteers) != 0 && (flags & CGInputControl::eTurnOrAction) != 0),
+            .looking = (flags & CGInputControl::kCameraLookFlags) != 0,
+            .turning = (flags & CGInputControl::kPlayerLookFlags) != 0
+        };
+    }
+
+    static inline Reading last_;
+};
+
+HOOKKIT_BIND(CGInputControl::setControlBit_hook, [](CGInputControl* self, uint32_t bits, uint32_t time) -> int32_t {
+    const int32_t result = self->setControlBit(bits, time);
+    InputEvents::sync(self);
+    return result;
+});
+
+HOOKKIT_BIND(CGInputControl::unsetControlBit_hook,
+    [](CGInputControl* self, uint32_t bits, uint32_t time, int32_t keep_smoothing) -> int32_t {
+        const int32_t result = self->unsetControlBit(bits, time, keep_smoothing);
+        InputEvents::sync(self);
+        return result;
+    });
+
+HOOKKIT_BIND(CGInputControl::updatePlayer_hook, [](CGInputControl* self, uint32_t time, int32_t allowed) {
+    self->updatePlayer(time, allowed);
+    InputEvents::sync(self);
+});
+
+HOOKKIT_BIND(CGInputControl::updateMoveStopped_hook, [](CGInputControl* self) {
+    self->updateMoveStopped();
+    InputEvents::sync(self);
+});
 }  // namespace
 
-void camera::initialize(hookkit::HookTransaction& tx) {
+void initialize(hookkit::HookTransaction& tx) {
     auto& cvars = *extensions::console::kCvarRegistry;
-
-    if (CM2Scene* scene = CM2Scene::get()) { CM2SceneExt::of(scene)->fadeCreate(); }
 
     cvars.add<int>({
         .name = "showPlayer",
@@ -342,27 +209,42 @@ void camera::initialize(hookkit::HookTransaction& tx) {
         .min{0},
         .max{1},
         .on_change = [](int show) {
-            if (auto* player = object_mgr::get<CGPlayer_C>(object_mgr::getPlayerGuid(), eTypemaskPlayer)) {
-                player->scale_ = (show == 0) ? 0.0f : 1.0f;
-            }
+            if ((show == 0) == CGPlayer_C::shouldRender_hook::attached.load()) { return; }
+            static_cast<void>(show == 0 ? hookkit::HookTransaction::attachNow(
+                                              CGPlayer_C::shouldRender_hook{}, CGUnit_C::applyAlpha_hook{})
+                                        : hookkit::HookTransaction::detachNow(
+                                              CGPlayer_C::shouldRender_hook{}, CGUnit_C::applyAlpha_hook{}));
         }
     });
     cvars.add<float>({
         .name = "cameraFov",
-        .init = 100.0f,
-        .min{90.0f},
-        .max{150.0f},
+        .init = kFovDefault,
+        .min{kFovMin},
+        .max{kFovMax},
         .on_change = [](float fov) {
-            if (CGCamera* camera = CGCamera::get{}()) { camera->fov_ = static_cast<float>(M_PI / 200.0 * fov); }
+            if (CGCamera* camera = CGCamera::get{}()) { camera->fov_ = fovRadians(fov); }
         }
     });
-    cvars.add<float>({.name = "cameraIndirectAlpha", .init = 0.6f, .min{0.6f}, .max{1.0f}});
-    cvars.add<int>(
-        {.name = "cameraIndirectVisibility", .init = 0, .min{0}, .max{1}, .on_change = applyIndirectVisibility});
+    indirect::initialize(tx);
 
-    extensions::framescript::kOnEnter->add([]() { extensions::console::kCvarRegistry->refresh("showPlayer"); });
-    extensions::framescript::kOnLeave->add([]() { extensions::console::kCvarRegistry->refresh("showPlayer"); });
+    Settings::registerCvars(cvars);
+    // retail registers it from the first CGCamera ctor; the console's commands are up by the time the cvars are
+    extensions::console::kOnCvarsLoaded->add([] {
+        game_console::registerCommand{}("ActionCam", &actionCamCommand, game_console::Category::eGame, nullptr);
+    });
 
-    tx.attach(CSimpleCamera::ctor_hook{}, CM2Model::ctor_hook{}, CM2Model::dtor_hook{}, CM2Scene::ctor_hook{},
-        CM2Scene::dtor_hook{}, raycastModelsHit_site{});
+    extensions::console::kLuaLibRegistry->add(luaOpenCamera);
+    InputEvents::registerEvents();
+    extensions::framescript::kOnEnter->add(&InputEvents::seed);
+    extensions::framescript::kOnEnter->add([] { kStates->reset(); });
+    extensions::framescript::kOnLeave->add([] { kStates->reset(); });
+
+    // the ActionCam sites stay attached to prevent detach snapbacks
+    initializeZoom(tx);
+    initializeCollision(tx);
+    initializePitch(tx);
+    initializeSmoothing(tx);
+    tx.attach(CSimpleCamera::ctor_hook{}, CGInputControl::setControlBit_hook{}, CGInputControl::unsetControlBit_hook{},
+        CGInputControl::updatePlayer_hook{}, CGInputControl::updateMoveStopped_hook{});
 }
+}  // namespace camera

@@ -4,4 +4,4 @@
 
 namespace misc {
 void initialize(hookkit::HookTransaction& tx);
-} // namespace misc
+}  // namespace misc

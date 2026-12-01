@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 
 #include "Extensions.h"
 
@@ -36,9 +37,7 @@ constexpr bool freezesInCombatOnly(FreezeMode mode) {
     return mode == FreezeMode::eCombat || mode == FreezeMode::eCombatNoTarget;
 }
 
-constexpr bool freezesTarget(FreezeMode mode) {
-    return mode == FreezeMode::eAlways || mode == FreezeMode::eCombat;
-}
+constexpr bool freezesTarget(FreezeMode mode) { return mode == FreezeMode::eAlways || mode == FreezeMode::eCombat; }
 
 enum class FreezeAffiliation : int { eAll = 0, eEnemy = 1, eFriendly = 2 };
 
@@ -93,6 +92,8 @@ struct Settings {
     const float& hitbox_width_friend;
     const float& hitbox_height_friend;
     const float& placement;
+    const int& other_at_base;
+    const float& target_distance;
     const int& mouse_mode;
     const float& raise_speed;
     const float& lower_speed;
@@ -176,6 +177,13 @@ struct Settings {
         return target_ok && combat_ok;
     }
 
+    [[nodiscard]]
+    float plateRangeSq(guid_t guid, guid_t target) const {
+        if (target_distance == 0.0f || target == 0 || guid != target) { return game_ui::nameplate_max_distance_sq; }
+        if (target_distance < 0.0f) { return std::numeric_limits<float>::infinity(); }
+        return target_distance * target_distance;
+    }
+
     // the cvars must be registered before the first access
     static Settings make() {
         const auto& cvars = *extensions::console::kCvarRegistry;
@@ -189,6 +197,8 @@ struct Settings {
             .hitbox_width_friend = cvars.ref<float>("nameplateHitboxWidthF"),
             .hitbox_height_friend = cvars.ref<float>("nameplateHitboxHeightF"),
             .placement = cvars.ref<float>("nameplatePlacement"),
+            .other_at_base = cvars.ref<int>("nameplateOtherAtBase"),
+            .target_distance = cvars.ref<float>("nameplateTargetDistance"),
             .mouse_mode = cvars.ref<int>("nameplateMouseMode"),
             .raise_speed = cvars.ref<float>("nameplateRaiseSpeed"),
             .lower_speed = cvars.ref<float>("nameplateLowerSpeed"),

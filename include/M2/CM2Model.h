@@ -1,17 +1,18 @@
 #pragma once
 
 #include <cstddef>
+#include <utility>
 
 #include "BaseTypes.h"
 
 #include "M2/CM2Light.h"
 #include "M2/CM2Lighting.h"
+#include "M2/CM2Shared.h"
 #include "M2/CRibbonEmitter.h"
 #include "M2/M2Data.h"
 #include "M2/M2Sequence.h"
 #include "Map/CMapDoodadDef.h"
 
-class CM2Shared;
 class CM2Scene;
 class CGCamera;
 class CShaderEffect;
@@ -158,7 +159,17 @@ public:
     HOOKKIT_HOOK(ctor, 0x0082BE60, hookkit::Conv::eThiscall, CM2Model*, CM2Model*);
     HOOKKIT_HOOK(dtor, 0x00832640, hookkit::Conv::eThiscall, void, CM2Model*);
     HOOKKIT_HOOK(setAnimating, 0x00823F10, hookkit::Conv::eThiscall, void, CM2Model*, int);
+    // wait, with children
     HOOKKIT_HOOK(isLoaded, 0x00824F00, hookkit::Conv::eThiscall, int, CM2Model*, int, int);
+    // attachment id
+    HOOKKIT_HOOK(hasAttachment, 0x008273D0, hookkit::Conv::eThiscall, int32_t, CM2Model*, uint32_t);
+    // out, attachment id:
+    HOOKKIT_HOOK(
+        getAttachmentWorldPosition, 0x00831330, hookkit::Conv::eThiscall, Vec3f*, CM2Model*, Vec3f*, uint32_t);
+    // out
+    HOOKKIT_HOOK(getWorldPosition, 0x004E2790, hookkit::Conv::eThiscall, Vec3f*, CM2Model*, Vec3f*);
+    // out
+    HOOKKIT_HOOK(getBoundingBox, 0x004F5E20, hookkit::Conv::eThiscall, AaBox*, CM2Model*, AaBox*);
     // section, out world box, out camera-relative xy to uv; 0 = not a projectable quad
     HOOKKIT_HOOK(calcProjBoundingBox, 0x008292A0, hookkit::Conv::eThiscall, int, CM2Model*, const M2SkinSection*,
         AaBox*, Mat4f*);
@@ -170,6 +181,8 @@ public:
         }
         return model;
     }
+
+    CM2Model* chainRoot() { return const_cast<CM2Model*>(std::as_const(*this).chainRoot()); }
 };
 
 static_assert(offsetof(CM2Model, first_child_) == 0x58);

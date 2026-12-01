@@ -3,6 +3,7 @@
 #include <hookkit/hookkit.h>
 #include <windows.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <memory>
 #include <new>
@@ -706,6 +707,14 @@ struct TSGrowableArray : TSBaseArray<T> {
     void clear() {
         std::destroy_n(this->data, this->count);
         this->count = 0;
+    }
+
+    template <typename Pred>
+    uint32_t erase_if(Pred pred) {
+        T* kept_end = std::remove_if(this->begin(), this->end(), std::move(pred));
+        const auto erased = static_cast<uint32_t>(this->end() - kept_end);
+        setCount(this->count - erased);
+        return erased;
     }
 
     void shrink_to_fit() {

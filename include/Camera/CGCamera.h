@@ -1,225 +1,341 @@
 ﻿#pragma once
 
+#include <cstddef>
 #include <cstdint>
 
 #include "BaseTypes.h"
 
+#include "CVar/CVar.h"
+#include "Lib/Storm.h"
 #include "Math/Primitives.h"
+#include "UI/CGBarberShop.h"
 #include "Widget/CSimpleCamera.h"
 
+class CGObject_C;
+class CGUnit_C;
 class CM2Model;
+class CWFrustum;
+struct LuaState;
+
+class CVehicleCamera_C {
+public:
+    unk_t _unk_00[33];
+    float facing_;
+};
 
 class CGCamera : public CSimpleCamera {
 public:
-    enum CamFlags3 : uint32_t {
-        eCam3FollowFacing = 0x00000001,
-        eCam3ModelCamera = 0x00000004,
-        eCam3ViewLocked = 0x00000008,
-        eCam3HasTarget = 0x00000010,
-        eCam3DisableInput = 0x00000020,
-        eCam3MouseHeld = 0x00000040,
-        eCam3ClickToMove = 0x00000100,
-        eCam3FreelookActive = 0x00000200,
-        eCam3ClickToMovE2 = 0x00000400,
-        eCam3InheritYaw = 0x00001000,
-        eCam3DisableFollow = 0x00004000,
-        eCam3DisableSmoothing = 0x00008000,
-        eCam3IsMoving = 0x00010000,
-        eCam3CanPivot = 0x00020000,
-        eCam3CameraBelow = 0x00100000,
-        eCam3CameraAbove = 0x00200000,
-        eCam3FovAltBlend = 0x00400000,
-        eCam3TargetChanged = 0x00800000,
-        eCam3TransitionT2 = 0x01000000,
-        eCam3PitchLimitBlend = 0x02000000,
-        eCam3IsColliding = 0x04000000,
-        eCam3PitchSmoothActive = 0x08000000,
-        eCam3SmoothOverride = 0x10000000,
-        eCam3YawBlendActive = 0x20000000,
-        eCam3FovBlendActive = 0x40000000,
-        eCam3TelescopeActive = 0x80000000,
+    enum State : uint32_t {
+        eStateFreeLook = 0x00000001,
+        eStateUnderwaterChecked = 0x00000002,
+        eStateTargetLoaded = 0x00000004,
+        eStateTelescope = 0x00000008,
+        eStateTargetSet = 0x00000010,
+        eStateKeepSmoothing = 0x00000020,
+        eStateViewModified = 0x00000040,
+        eStateHeightInitialized = 0x00000080,
+        eStateTracking = 0x00000100,
+        eStateMoving = 0x00000200,
+        eStateUncontrolled = 0x00001000,
+        eStateIgnoringFacing = 0x00002000,
+        eStateFreeLookSynced = 0x00004000,
+        eStateTelescopeIn = 0x00008000,
+        eStateDistanceCollided = 0x00010000,
+        eStateHeightCollided = 0x00020000,
+        eStateAboveLiquid = 0x00100000,
+        eStateSubmerged = 0x00200000,
+        eStateSmoothFlyingHeight = 0x00400000,
+        eStateMountHeightSet = 0x00800000,
+        eStateSmoothYaw = 0x01000000,
+        eStateSmoothPitch = 0x02000000,
+        eStateSmoothDistance = 0x04000000,
+        eStateSmoothTargetOffset = 0x08000000,
+        eStateSmoothGroundTilt = 0x10000000,
+        eStateSmoothHeight = 0x20000000,
+        eStateSmoothFov = 0x40000000,
+        eStateTelescopeOut = 0x80000000,
     };
 
-    enum CamMode : uint32_t {
-        eCamModeAutoInteract = 0x00000001,
-        eCamModeHasTarget = 0x00000002,
-        eCamModeFacingLocked = 0x00000004,
-        eCamModeAltZoom = 0x00000020,
-        eCamModeZoomLocked = 0x00000040,
+    enum Flags : uint32_t {
+        eFlagAutoInteract = 0x00000001,
+        eFlagTargetFreeLook = 0x00000002,
+        eFlagFreeLookSynced = 0x00000004,
+        eFlagSeatZoomMinOverride = 0x00000008,
+        eFlagSeatZoomMaxOverride = 0x00000010,
+        eFlagVehicleExitZoom = 0x00000020,
+        eFlagZoomLocked = 0x00000040,
     };
 
-    enum ZoomState : uint32_t {
-        eCamzoomZoomInActive = 0x00000001,
-        eCamzoomZoomInInterrupted = 0x00000002,
-        eCamzoomZoomOutActive = 0x00000004,
-        eCamzoomZoomOutInterrupted = 0x00000008,
+    enum Motion : uint32_t {
+        eMotionIn,
+        eMotionOut,
+        eMotionRight,
+        eMotionLeft,
+        eMotionUp,
+        eMotionDown,
+        eMotionCount,
     };
 
-    struct ViewEntry {
-        float pitch_limit;
-        float zoom_dist;
-        float facing;
+    enum MotionFlags : uint32_t {
+        eMotionInActive = 0x00000001,
+        eMotionInInterrupted = 0x00000002,
+        eMotionOutActive = 0x00000004,
+        eMotionOutInterrupted = 0x00000008,
     };
+
+    // one cameraView slot: cvar columns distance, pitch, yaw
+    struct View {
+        float distance;
+        float pitch;
+        float yaw;
+    };
+
+    static_assert(sizeof(View) == 0xC);
+
+    struct Smooth {
+        uint32_t start_time_ms;
+        float rate;
+        float target;
+        float start_value;
+        float scale;
+        float delay;
+    };
+
+    static_assert(sizeof(Smooth) == 0x18);
 
     struct CameraShake {
+        enum Type : int32_t {
+            eSine = 0,
+            eDecayedSine = 1,
+        };
+
+        enum Dir : int32_t {
+            eFwd = 0,
+            eRight = 1,
+            eUp = 2,
+        };
+
         TSLink<CameraShake> link;
-        int type;
-        int channel;  // axis index 0-2
+        Type type;
+        Dir dir;
         float amplitude;
-        float param1;
-        float duration;  // lifetime
-        float phase_offset;
-        float param4;
-        Vec3f dir;
-        uint32_t start_time_ms;
+        float frequency;
+        float duration;
+        float time_offset;
+        float damping;
+        Vec3f position;
+        uint32_t start_time;
     };
 
     static_assert(sizeof(CameraShake) == 0x34);
 
-    CM2Model* model_;         // 0x48
-    uint32_t timestamp_;      // 0x4C
-    uint32_t model_handle_;   // 0x50
-    Mat3f model_cam_matrix_;  // 0x54
-    Vec3f target_pos_;        // 0x78
-    float _unk_84;            // 0x84
-    guid_t target_guid_;      // 0x88
-
-    uint32_t flags_;          // 0x90
-    uint32_t flags2_;         // 0x94
-    CamFlags3 flags3_;        // 0x98
-    CamMode cam_mode_flags_;  // 0x9C
-
-    guid_t relative_to_guid_;         // 0xA0
-    float terrain_tilt_angle_;        // 0xA8
-    uint32_t target_retain_count_;    // 0xAC
-    uint32_t current_view_index_;     // 0xB0
-    uint32_t current_view_slot_;      // 0xB4
-    float current_view_pitch_limit_;  // 0xB8
-    float current_view_facing_;       // 0xBC
-    ViewEntry view_table_[6];         // 0xC0
-    float commentator_yaw_;           // 0x108
-    Vec3f model_cam_offset_;          // 0x10C - {zoom, pitch, 0}
-
-    float zoom_distance_;             // 0x118
-    float facing_smooth_;             // 0x11C - animated
-    float pitch_limit_max_;           // 0x120 - animated, collision-clamped
-    float pitch_limit_min_;           // 0x124
-    float yaw_;                       // 0x128 - animated
-    float pivot_accum_;               // 0x12C
-    float pitch_offset_;              // 0x130 - (actual pitch - pitch_limit_max_)
-    float saved_first_person_pitch_;  // 0x134
-    float fov_correction_;            // 0x138
-    float fov_correction_target_;     // 0x13C
-    Vec3f shake_bias_;                // 0x140
-    float pitch_limits_[3];           // 0x14C - per-axis height bounds
-
-    unk_t _unk_158[2];                  // 0x158
-    ZoomState zoom_state_flags_;        // 0x160
-    uint32_t zoom_start_in_out_ms_[2];  // 0x164
-    unk_t _unk_16C;                     // 0x16C
-    unk_t _unk_170[3];                  // 0x170
-    uint32_t zoom_out_start_ms_;        // 0x17C
-    uint32_t zoom_in_start_ms_;         // 0x180
-    unk_t _unk_184;                     // 0x184
-    unk_t _unk_188[2];                  // 0x188
-    unk_t _unk_190;                     // 0x190
-    uint32_t zoom_in_end_;              // 0x194
-    uint32_t zoom_out_end_;             // 0x198
-    unk_t _unk_19C[3];                  // 0x19C
-    float pending_zoom_out_delta_;      // 0x1A8
-    float zoom_speed_[2];               // 0x1AC
-    unk_t _unk_1B4[4];                  // 0x1B4
-
-    float cached_target_x_;                 // 0x1C4
-    float cached_target_y_;                 // 0x1C8
-    float cached_target_z_;                 // 0x1CC
-    float cached_something_;                // 0x1D0
-    float cached_facing_;                   // 0x1D4
-    uint32_t terrain_tilt_last_update_ms_;  // 0x1D8
-
-    float saved_facing_;  // 0x1DC - freelook start
-
-    uint32_t zoom_blend_start_ms_;  // 0x1E0
-    float zoom_blend_duration_;     // 0x1E4
-    float zoom_blend_from_;         // 0x1E8 - source
-    float zoom_blend_to_;           // 0x1EC - destination
-    float zoom_limit_blend_end_;    // 0x1F0
-    float zoom_limit_blend_start_;  // 0x1F4
-
-    uint32_t smooth_override_start_ms_;  // 0x1F8
-    float smooth_override_duration_;     // 0x1FC
-    float smooth_override_from_;         // 0x200
-    float smooth_override_to_;           // 0x204
-    float smooth_override_end_;          // 0x208
-    float smooth_override_time_;         // 0x20C
-
-    uint32_t yaw_blend_start_ms_;  // 0x210
-    float yaw_blend_duration_;     // 0x214
-    float yaw_blend_from_;         // 0x218
-    float yaw_blend_to_;           // 0x21C
-    float yaw_blend_end_;          // 0x220 - 1.0 default
-    float yaw_blend_start_;        // 0x224
-
-    uint32_t pitch_limit_blend_start_ms_;  // 0x228
-    float pitch_limit_blend_duration_;     // 0x22C
-    float pitch_limit_blend_from_;         // 0x230
-    float pitch_limit_blend_to_;           // 0x234
-    float pitch_limit_blend_start_;        // 0x238
-    float pitch_limit_blend_time_;         // 0x23C
-
-    uint32_t pitch_blend_start_ms_;  // 0x240
-    float pitch_blend_duration_;     // 0x244
-    float pitch_blend_from_;         // 0x248
-    float pitch_blend_to_;           // 0x24C
-    float pitch_blend_end_;          // 0x250
-    float pitch_blend_start_;        // 0x254
-
-    uint32_t facing_limit_blend_start_ms_;  // 0x258
-    float facing_limit_blend_duration_;     // 0x25C
-    float facing_limit_from_;               // 0x260
-    float facing_limit_to_;                 // 0x264
-    float facing_limit_blend_end_;          // 0x268
-    float facing_limit_blend_start_;        // 0x26C
-
-    uint32_t fov_blend_start_ms_;  // 0x270
-    float fov_blend_duration_;     // 0x274
-    float fov_blend_from_;         // 0x278
-    float fov_blend_to_;           // 0x27C
-    float fov_blend_end_;          // 0x280
-    float fov_blend_start_;        // 0x284
-
-    uint32_t freelook_start_ms_;     // 0x288
-    float freelook_duration_;        // 0x28C
-    Vec3f freelook_snap_target_;     // 0x290
-    uint32_t auto_rotate_start_ms_;  // 0x29C
-    unk_t _unk_2A0;
-    unk_t _unk_2A4;
-
-    uint32_t fov_alt_blend_start_ms_;  // 0x2A8
-    float fov_alt_blend_duration_;     // 0x2AC
-    float fov_blend_alt_from_;         // 0x2B0
-    float fov_blend_alt_to_;           // 0x2B4
-    float fov_blend_alt_end_;          // 0x280
-    float fov_blend_alt_start_;        // 0x284
-
-    float fov_offset_scale_;      // 0x2C0
-    uint32_t zoom_profile_id_;    // 0x2C4
-    float profile_zoom_dist_[2];  // 0x2C8
-    unk_t _unk_2D0[8];            // 0x2D0
-
-    unk_t _unk_2F0;                 // 0x2F0
-    uintptr_t m2scene_node_;        // 0x2F4
-    uintptr_t m2scene_prev_;        // 0x2F8
-    uint32_t blend_style_init_;     // 0x2FC
-    uintptr_t list_next_;           // 0x300
-    CameraShake* shake_list_head_;  // 0x304
-    uintptr_t shake_list_tail_;     // 0x308
-
-    float saved_view_index_;        // 0x30C
-    float saved_zoom_dist_;         // 0x310
-    float saved_pitch_limit_;       // 0x314
-    float telescope_pitch_offset_;  // 0x318
-    void* vehicle_cam_;             // 0x31C
+    CM2Model* model_;
+    uint32_t some_time_;
+    uint32_t model_camera_handle_;
+    Mat4x3<float> model_matrix_;
+    uint32_t _unused_84;
+    guid_t target_guid_;
+    guid_t face_target_guid_;
+    State state_;
+    Flags flags_;
+    guid_t relative_to_;
+    float terrain_tilt_;
+    int32_t ignore_facing_refs_;
+    int32_t ground_tilt_refs_;
+    uint32_t view_index_;
+    View views_[8];
+    float distance_;
+    float yaw_;
+    float pitch_;
+    float roll_;
+    float height_;
+    float yaw_offset_;
+    float target_offset_;
+    float ground_tilt_;
+    float target_fov_;
+    float flying_mount_height_;
+    Vec3f bob_offset_;
+    float target_height_near_;
+    float target_height_far_;
+    float target_height_swim_;
+    float mount_height_;
+    uint32_t height_changed_time_ms_;
+    MotionFlags motion_flags_;
+    uint32_t motion_start_time_[6];
+    uint32_t motion_stop_time_[6];
+    uint32_t motion_end_time_[6];
+    float motion_speed_[6];
+    Vec3f target_position_;
+    float _unused_1D0;
+    float target_facing_;
+    uint32_t terrain_tilt_time_;
+    float free_look_yaw_;
+    Smooth smooth_distance_;
+    Smooth smooth_ground_tilt_;
+    Smooth smooth_height_;
+    Smooth smooth_pitch_;
+    Smooth smooth_target_offset_;
+    Smooth smooth_yaw_;
+    Smooth smooth_fov_;
+    uint32_t bob_time_;
+    float bob_duration_;
+    Vec3f bob_start_;
+    uint32_t _unused_29C;
+    int32_t underwater_;
+    uint32_t was_flying_;
+    Smooth smooth_flying_height_;
+    float collide_extent_;
+    uint32_t vehicle_zoom_enabled_;
+    float override_distance_min_;
+    float override_distance_max_;
+    float vehicle_exit_zoom_distance_;
+    uint32_t vehicle_yaw_start_time_;
+    uint32_t vehicle_yaw_end_time_;
+    float vehicle_yaw_from_;
+    float vehicle_yaw_to_;
+    float vehicle_yaw_offset_;
+    uint32_t vehicle_pitch_start_time_;
+    uint32_t vehicle_pitch_end_time_;
+    float vehicle_pitch_from_;
+    float vehicle_pitch_to_;
+    float vehicle_pitch_offset_;
+    uint32_t vehicle_tracking_style_;
+    TSList<CameraShake> shakes_;
+    uint32_t prev_view_index_;
+    float prev_distance_;
+    float pre_telescope_distance_;
+    float telescope_pitch_offset_;
+    CVehicleCamera_C* vehicle_camera_;
 
     HOOKKIT_HOOK_HANDLE(get, 0x004F5960, hookkit::Conv::eCdecl, CGCamera*);
+    // target, distance, height, offset, liquid, extent
+    HOOKKIT_HOOK(collideCameraWithWorld, 0x00605D60, hookkit::Conv::eThiscall, State, CGCamera*, const Vec3f*, float*,
+        float*, const Vec3f*, float, float*);
+
+    static constexpr uintptr_t kCollisionMargin = 0x00A1E354;
+    static constexpr uintptr_t kCollisionMarginDistanceArg = 0x0060617D;
+    static constexpr uintptr_t kCollisionMarginSnapArg = 0x006076CF;
+    static constexpr uintptr_t kCollisionSnapStepArg = 0x006076DE;
+    static constexpr uintptr_t kTargetHeightFloorArg = 0x0060530B;
+
+    HOOKKIT_HOOK(canSmoothTargetFacing, 0x005FFDE0, hookkit::Conv::eThiscall, uint32_t, CGCamera*, CGObject_C*);
+    HOOKKIT_HOOK(canSmoothTarget, 0x00602600, hookkit::Conv::eThiscall, int32_t, CGCamera*);
+    // out, target, distance, offset
+    HOOKKIT_HOOK(getCameraPosition, 0x00601D60, hookkit::Conv::eThiscall, Vec3f*, CGCamera*, Vec3f*, const Vec3f*,
+        float, const Vec3f*);
+    // distance, position, target, flags
+    HOOKKIT_HOOK(getCameraDistance, 0x006059E0, hookkit::Conv::eThiscall, int32_t, CGCamera*, float*, const Vec3f*,
+        const Vec3f*, uint32_t);
+    // out, target, distance, position
+    HOOKKIT_HOOK(bumpCameraPositionFromLiquid, 0x006061D0, hookkit::Conv::eThiscall, Vec3f*, CGCamera*, Vec3f*,
+        const Vec3f*, float, const Vec3f*);
+    // time
+    HOOKKIT_HOOK(updateVehiclePitchOffset, 0x006007B0, hookkit::Conv::eThiscall, void, CGCamera*, uint32_t);
+    // time
+    HOOKKIT_HOOK(updateMotion, 0x006000E0, hookkit::Conv::eThiscall, void, CGCamera*, uint32_t);
+    // target, time
+    HOOKKIT_HOOK(updateTargetSmoothing, 0x00603D30, hookkit::Conv::eThiscall, void, CGCamera*, CGObject_C*, uint32_t);
+    // target, time
+    HOOKKIT_HOOK(updateTargetHeight, 0x00604640, hookkit::Conv::eThiscall, void, CGCamera*, CGObject_C*, uint32_t);
+    // target, time
+    HOOKKIT_HOOK(calcTargetCamera, 0x00606F90, hookkit::Conv::eThiscall, void, CGCamera*, CGObject_C*, uint32_t);
+    // target (null clears it), free look
+    HOOKKIT_HOOK(setTarget, 0x006066E0, hookkit::Conv::eThiscall, void, CGCamera*, CGObject_C*, int32_t);
+    // offset, facing, amplitude, time, frequency, type (1: decayed sine), damping, dir (0 forward, 1 right, 2 up)
+    HOOKKIT_HOOK_HANDLE(addShakeOffset, 0x005FE6C0, hookkit::Conv::eStdcall, void, Vec3f*, float, float, float, float,
+        int32_t, float, int32_t);
+    // view, blend style, transition
+    HOOKKIT_HOOK(setView, 0x00603330, hookkit::Conv::eThiscall, void, CGCamera*, int32_t, int32_t, int32_t);
+    // target; nonzero once its model is loaded
+    HOOKKIT_HOOK(finishLoadingTarget, 0x00604E00, hookkit::Conv::eThiscall, int32_t, CGCamera*, CGObject_C*);
+    // distance, time, duration (0: at cameraDistanceMoveSpeed)
+    HOOKKIT_HOOK(zoomIn, 0x005FF950, hookkit::Conv::eThiscall, void, CGCamera*, float, uint32_t, float);
+    // the same for the zoom out
+    HOOKKIT_HOOK(zoomOut, 0x005FFA60, hookkit::Conv::eThiscall, void, CGCamera*, float, uint32_t, float);
+    // Script_MoveView*Start (Lua MoveViewInStart(speed) etc.)
+    HOOKKIT_HOOK_HANDLE(moveViewInStart, 0x005FF080, hookkit::Conv::eCdecl, int, LuaState*);
+    HOOKKIT_HOOK_HANDLE(moveViewOutStart, 0x005FF0D0, hookkit::Conv::eCdecl, int, LuaState*);
+    HOOKKIT_HOOK_HANDLE(moveViewRightStart, 0x005FF120, hookkit::Conv::eCdecl, int, LuaState*);
+    HOOKKIT_HOOK_HANDLE(moveViewLeftStart, 0x005FF170, hookkit::Conv::eCdecl, int, LuaState*);
+    HOOKKIT_HOOK_HANDLE(moveViewUpStart, 0x005FF1C0, hookkit::Conv::eCdecl, int, LuaState*);
+    HOOKKIT_HOOK_HANDLE(moveViewDownStart, 0x005FF210, hookkit::Conv::eCdecl, int, LuaState*);
+    // distance, time, duration, lock
+    HOOKKIT_HOOK(
+        zoomToDistance, 0x005FFB70, hookkit::Conv::eThiscall, void, CGCamera*, float, uint32_t, float, int32_t);
+    // enabled, duration, animate
+    HOOKKIT_HOOK(setVehicleZoomEnabled, 0x00600590, hookkit::Conv::eThiscall, void, CGCamera*, int32_t, float, int32_t);
+    HOOKKIT_HOOK(setVehicleSeatZoomMinDistance, 0x00600840, hookkit::Conv::eThiscall, void, CGCamera*, float);
+    HOOKKIT_HOOK(setVehicleSeatZoomMaxDistance, 0x00600890, hookkit::Conv::eThiscall, void, CGCamera*, float);
+    // default 0
+    HOOKKIT_HOOK(setVehicleSeatZoomMinDistanceToDefault, 0x006008E0, hookkit::Conv::eThiscall, void, CGCamera*);
+    // default 50
+    HOOKKIT_HOOK(setVehicleSeatZoomMaxDistanceToDefault, 0x00600920, hookkit::Conv::eThiscall, void, CGCamera*);
+
+    static constexpr uintptr_t kDistanceMoveSpeedDefaultArg = 0x005FDA37;
+    inline static auto& distance_move_speed_cvar = *reinterpret_cast<CVar**>(0x00C24E58);  // cameraDistanceMoveSpeed
+    inline static auto& distance_max_factor_cvar = *reinterpret_cast<CVar**>(0x00C24988);  // cameraDistanceMaxFactor
+    inline static auto& distance_max_cvar = *reinterpret_cast<CVar**>(0x00C2498C);         // cameraDistanceMax
+    inline static auto& water_collision_cvar = *reinterpret_cast<CVar**>(0x00C249B4);
+    inline static auto& smooth_style_cvar = *reinterpret_cast<CVar**>(0x00C24C1C);  // cameraSmoothStyle
+
+    // CGWorldFrame::kCursorCollisionFlags | eHitTestWmoPolys20, plus eHitTestAllLiquids with water_collision_cvar
+    HOOKKIT_HOOK_HANDLE(getCollisionQueryFlags, 0x005FEC50, hookkit::Conv::eCdecl, uint32_t);
+    // unit
+    HOOKKIT_HOOK(getChaseFacing, 0x006009E0, hookkit::Conv::eThiscall, float, CGCamera*, CGUnit_C*);
+
+    static constexpr hookkit::WildAbi<3> kCollideWithWorldAbi = {{{hookkit::ArgLoc::inReg(hookkit::Reg::eAx),
+        hookkit::ArgLoc::inReg(hookkit::Reg::eBx), hookkit::ArgLoc::onStack(0)}}};
+    // flags, frustum, hit
+    HOOKKIT_HOOK_WILD_HANDLE(collideWithWorld, 0x006057B0, hookkit::Conv::eUsercall, int32_t, kCollideWithWorldAbi,
+        uint32_t, CWFrustum*, float*);
+
+    static constexpr hookkit::WildAbi<5> kSmoothSetDistanceAbi = {
+        {{hookkit::ArgLoc::inReg(hookkit::Reg::eCx), hookkit::ArgLoc::onStack(0), hookkit::ArgLoc::onStack(4),
+            hookkit::ArgLoc::onStack(8), hookkit::ArgLoc::onStack(12)}}};
+    // distance, delay, scale, time
+    HOOKKIT_HOOK_WILD_HANDLE(smoothSetDistance, 0x00600E00, hookkit::Conv::eUserpurge, int32_t, kSmoothSetDistanceAbi,
+        CGCamera*, float, float, float, uint32_t);
+
+    static constexpr hookkit::WildAbi<4> kStartSmoothDistanceAbi = {{{hookkit::ArgLoc::inReg(hookkit::Reg::eCx),
+        hookkit::ArgLoc::onStack(0), hookkit::ArgLoc::onStack(4), hookkit::ArgLoc::onStack(8)}}};
+    // distance, duration, start time
+    HOOKKIT_HOOK_WILD_HANDLE(startSmoothDistance, 0x005FE950, hookkit::Conv::eUserpurge, int32_t,
+        kStartSmoothDistanceAbi, CGCamera*, float, float, uint32_t);
+
+    static constexpr hookkit::WildAbi<5> kSetDesiredTargetOffsetAbi = {
+        {{hookkit::ArgLoc::inReg(hookkit::Reg::eCx), hookkit::ArgLoc::onStack(0), hookkit::ArgLoc::onStack(4),
+            hookkit::ArgLoc::onStack(8), hookkit::ArgLoc::onStack(12)}}};
+    // offset, delay, scale, time
+    HOOKKIT_HOOK_WILD_HANDLE(setDesiredTargetOffset, 0x006012D0, hookkit::Conv::eUserpurge, int32_t,
+        kSetDesiredTargetOffsetAbi, CGCamera*, float, float, float, uint32_t);
+    HOOKKIT_HOOK_WILD_HANDLE(setDesiredPitchAngle, 0x00601190, hookkit::Conv::eUserpurge, int32_t,
+        kSetDesiredTargetOffsetAbi, CGCamera*, float, float, float, uint32_t);
+    HOOKKIT_HOOK_WILD_HANDLE(setDesiredYawAngle, 0x00601410, hookkit::Conv::eUserpurge, int32_t,
+        kSetDesiredTargetOffsetAbi, CGCamera*, float, float, float, uint32_t);
+
+    [[nodiscard]]
+    bool isTelescope() const {
+        return (state_ & eStateTelescope) != 0;
+    }
+
+    [[nodiscard]]
+    float zoomMinDistance() const {
+        if ((flags_ & eFlagSeatZoomMinOverride) != 0) { return override_distance_min_; }
+        return barber_shop::enabled != 0 ? barber_shop::min_camera_distance : 0.0f;
+    }
+
+    static double clampZoomMax(double distance) {
+        if (distance < 0.0) { return 0.0; }
+        return distance < 50.0 ? distance : 50.0;
+    }
+
+    [[nodiscard]]
+    double zoomMaxDistance() const {
+        if ((flags_ & eFlagSeatZoomMaxOverride) != 0) { return override_distance_max_; }
+        if (vehicle_zoom_enabled_ != 0) { return 50.0; }
+        return clampZoomMax(static_cast<double>(distance_max_factor_cvar->float_value_) *
+            static_cast<double>(distance_max_cvar->float_value_));
+    }
 };
+
+static_assert(sizeof(CGCamera) == 0x320);

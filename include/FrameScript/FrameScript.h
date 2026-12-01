@@ -155,6 +155,8 @@ inline void event(int id, const char* format, ...) {
 }
 
 HOOKKIT_HOOK_HANDLE(getTokensFromGuid, 0x0060BB70, hookkit::Conv::eCdecl, char**, guid_t*, size_t*);
+// guid, event id; fires the event once for every unit token of the guid
+HOOKKIT_HOOK_HANDLE(sendUnitSignal, 0x0060BF10, hookkit::Conv::eCdecl, void, const guid_t*, int);
 
 HOOKKIT_HOOK_HANDLE(secureCmdOptionsParse, 0x00564AE0, hookkit::Conv::eCdecl, int, LuaState*);
 

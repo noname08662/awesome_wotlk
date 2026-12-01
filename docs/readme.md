@@ -10,21 +10,27 @@ ___
 
 ### Features
 - **MSDF Font Rendering:** Optionally enables smooth, vector-based font rendering, reducing pixelation across all in-game text. Each character is generated the first time it appears in a font, which can cause a brief stutter, and is saved to a disk cache (`Cache_AwesomeWotLK`) that is kept across game launches, so it is generated only once. Type `/msdfpregen` in-game to open a console window that generates the characters of the fonts you pick in advance. This is optional for most languages, but mandatory for Chinese and Korean clients (zhCN, zhTW, koKR): a font is rendered with MSDF only after at least its standard range (option 1) has been pre-generated; until then, it keeps the default rendering.
-- **LuaJIT:** Optionally replaces the game's Lua VM with LuaJIT, so Lua code runs 2.5-3 times faster than on the stock VM (`luaSwap`, off by default, requires a client restart). While the in-game profiler (`scriptProfile`) is on, the JIT compiler doesn't run and there is no speedup, `/console scriptProfile 0`, then `/reload` turns in-game profiler off. **Risk:** this hooks the game's Lua functions, so a server whose Warden checks them could detect it. Use it at your own risk.
+- **LuaJIT:** Optionally replaces the game's Lua VM with LuaJIT, so Lua code runs 2.5-3 times faster than on the stock VM (`luaSwap`, off by default, requires a client restart). While the in-game profiler (`scriptProfile`) is on, the JIT compiler doesn't run and there is no speedup, `/console scriptProfile 0`, then `/reload` turns it off. **Risk:** this hooks the game's Lua functions, so a server whose Warden checks them could detect it. Use it at your own risk.
 - **UI Rendering Fixes:** Corrects the engine's half-pixel offset, snaps UI elements to whole pixels and improves texture sampling, so thin borders and edges no longer blur or vanish when scaled down. Cooldown swipes on frames attached to nameplates, such as aura icons, no longer disappear while the nameplate moves.
+- **Mouse Polling Fix:** Stops the stutter when moving a mouse with a polling rate above 250 Hz (`mousePollingFix`).
 - **AoE Targeting:**
   - **Projected Textures Fix:** Selection circles and AoE targeting circles are no longer cut off on slopes and hills. An AoE circle over stacked surfaces, such as a roof over the ground or a tunnel's ceiling over its floor, is drawn only on the surface under the cursor instead of on both.
   - **Ground Target Clamp:** Hovering past a ground-targeted spell's range keeps the targeting circle at the edge of that range instead of turning it into an out-of-range cursor, and a click casts there, as on retail.
 - **Auto Login:** Launch with credentials via command line/shortcuts.  
   Usage: `Wow.exe -login "LOGIN" -password "PASSWORD" -realmlist "REALMLIST" -realmname "REALMNAME"`
-- **Camera:** Adjust the camera's field of view, and optionally let the camera pass through trees and props, fading them out, instead of zooming in when they block the view.
+- **Camera:**
+  - **Field of View:** Adjust the camera's field of view.
+  - **Indirect Visibility:** Let the camera pass through trees and props, fading them out instead of zooming in when they block the view.
+  - **Action Camera:** Brings retail's action camera to 3.3.5a, including dynamic pitch, over-the-shoulder view, target focus, head movement and motion-sickness options, alongside this mod's own smooth zoom (`cameraZoomSpring`).
 - **Nameplates:**
   - **Stacking:** Nameplates stack instead of overlapping, for all, enemy or friendly plates, in a standard or a tighter "smart" layout, with adjustable spacing, reach, speeds and inertia. Addons can opt individual plates in or out.
   - **Screen Clamping:** Keeps nameplates (all or bosses only, optionally filtered by enemy/friendly) on screen at the top edge or at all edges, with adjustable margins, and can keep a clamped plate alive after its unit's model leaves the screen.
   - **Mouse Handling:** Click-through enemy or friendly plates, raising the moused-over plate above the others, resizable clickable hitboxes, and freezing the plate under the cursor in place while the others stack around it.
   - **Transparency:** Fades nameplates of units out of line of sight, and all plates except your target's, with an adjustable fade speed.
-  - **Placement:** Raise or lower nameplates relative to their unit.
-- **Nameplate and Tab Targeting Distance:** Nameplates can be shown up to 200 yards away, tab-targeting range can be raised up to 200 yards.
+  - **Placement:** Raise or lower nameplates relative to their unit, or put hostile units' plates at their feet.
+  - **Cast Bars:** Shows the game's own cast bar on every nameplate, not just your target's, with the default nameplates too (`nameplateCastBars`). The uninterruptible state of casts is also kept up to date for party, raid, boss, mouseover and nameplate units, not only your target, focus and arena enemies (`uiCastInterruptibleFix`).
+- **Nameplate and Tab Targeting Distance:** Nameplates can be shown up to 200 yards away, your target's with a distance of its own, tab-targeting range can be raised up to 200 yards.
+- **Chat Bubbles:** Optionally shows chat bubbles for raid, raid warning, battleground, whisper and guild chat, for chosen chat channels in each channel's color, and over units whose nameplate is shown, sitting on the nameplate. Can hide your own bubbles. Also changes the 25-yard distance within which bubbles are shown, adds time to how long they stay up, and changes how wide they get and how high they sit.
 - **Voice Chat (Text-to-Speech):** Backported `C_VoiceChat` and `C_TTSSettings` text-to-speech API, using the voices installed in Windows (SAPI). Addons can read text aloud and query or select voices; speed, volume and voice are also available as CVars.
 - **Smart Interaction:** A single keybind (and `/interact` macro command) that loots, skins and interacts with the nearest or forward-facing mob or object, with an optional highlight on the current target. Repeated presses cycle through nearby corpses and chests instead of reopening the same one, and skip corpses you can't skin.
 - **Macro Conditionals:**
@@ -34,6 +40,7 @@ ___
 
 ### Addons
 - **AwesomeCVar:** A settings window for all of the mod's CVars, opened with `/awesome`.
+- **DynamicCam:** A port of the DynamicCam addon: camera zoom, shoulder offset, pitch and UI fading that change with the situation (combat, mounted, in a city and more), opened with `/dc`.
 - **Flash:** Flashes the game's taskbar icon when you enter combat or receive a whisper while the game window isn't focused.
 
 ### New API Functions
@@ -74,6 +81,10 @@ ___
   - `GetItemInfoInstant`
 - **Spell:**
   - `GetSpellBaseCooldown`
+- **Camera:**
+  - `GetCameraZoom`
+  - `CenterCamera`
+  - `GetCameraFOVDefaults`
 - **Miscellaneous:**
   - `FlashWindow`
   - `IsWindowFocused`
@@ -93,11 +104,20 @@ ___
   - `VOICE_CHAT_TTS_PLAYBACK_FAILED`
   - `VOICE_CHAT_TTS_SPEAK_TEXT_UPDATE` _(unused)_
   - `VOICE_CHAT_TTS_VOICES_UPDATE`
+- **Input Events:**
+  - `PLAYER_STARTED_MOVING`
+  - `PLAYER_STOPPED_MOVING`
+  - `PLAYER_STARTED_LOOKING`
+  - `PLAYER_STOPPED_LOOKING`
+  - `PLAYER_STARTED_TURNING`
+  - `PLAYER_STOPPED_TURNING`
 
 ### New CVars
 - **Nameplate CVars:**
   - `nameplateDistance`
+  - `nameplateTargetDistance`
   - `nameplatePlacement`
+  - `nameplateOtherAtBase`
   - `nameplateMouseMode`
   - `nameplateInertia`
   - `nameplateHysteresisDecay`
@@ -128,15 +148,47 @@ ___
   - `nameplateMouseFreezeGrace`
   - `nameplateMouseFreezeTime`
   - `nameplateStacking`
+  - `nameplateCastBars`
 - **Interaction CVars:**
   - `interactionMode`
   - `interactionAngle`
   - `interactionHighlight`
+  - `interactionMask`
 - **Camera CVars:**
   - `cameraIndirectVisibility`
   - `cameraIndirectAlpha`
   - `cameraFov`
   - `showPlayer`
+  - `cameraZoomSpring`
+  - `cameraCollisionOffsetRecovery`
+- **Action Camera CVars:**
+  - `CameraKeepCharacterCentered`
+  - `CameraReduceUnexpectedMovement`
+  - `ShakeStrengthCamera`
+  - `cameraZSmooth`
+  - `cameraZoomSpeed`
+  - `cameraDistanceMaxZoomFactor`
+  - `cameraDistanceRateMult`
+  - `test_cameraDynamicPitch`
+  - `test_cameraDynamicPitchBaseFovPad`
+  - `test_cameraDynamicPitchBaseFovPadFlying`
+  - `test_cameraDynamicPitchBaseFovPadDownScale`
+  - `test_cameraDynamicPitchSmartPivotCutoffDist`
+  - `test_cameraOverShoulder`
+  - `test_cameraTargetFocusEnemyEnable`
+  - `test_cameraTargetFocusEnemyStrengthPitch`
+  - `test_cameraTargetFocusEnemyStrengthYaw`
+  - `test_cameraTargetFocusInteractEnable`
+  - `test_cameraTargetFocusInteractStrengthPitch`
+  - `test_cameraTargetFocusInteractStrengthYaw`
+  - `test_cameraHeadMovementStrength`
+  - `test_cameraHeadMovementStandingStrength`
+  - `test_cameraHeadMovementMovingStrength`
+  - `test_cameraHeadMovementStandingDampRate`
+  - `test_cameraHeadMovementMovingDampRate`
+  - `test_cameraHeadMovementFirstPersonDampRate`
+  - `test_cameraHeadMovementRangeScale`
+  - `test_cameraHeadMovementDeadZone`
 - **TTS CVars:**
   - `ttsVoice`
   - `ttsSpeed`
@@ -146,6 +198,18 @@ ___
   - `uiTextureSampling`
   - `uiPixelSnap`
   - `uiCooldownSwipeFix`
+  - `uiCastInterruptibleFix`
+- **Chat Bubble CVars:**
+  - `chatBubblesDisplayMode`
+  - `chatBubblesChannels`
+  - `chatBubblesNameplates`
+  - `chatBubblesSelf`
+  - `chatBubblesDistance`
+  - `chatBubblesLate`
+  - `chatBubblesExtraDuration`
+  - `chatBubblesWidthScale`
+  - `chatBubblesPlacement`
+  - `chatBubblesPlacementNameplate`
 - **Miscellaneous:**
   - `MSDFMode` _(requires client restart)_
   - `MSDFOutlinePass`
@@ -155,6 +219,7 @@ ___
   - `groundTargetClamp`
   - `tabTargetDistance`
   - `worldCullMode`
+  - `mousePollingFix`
   - `luaSwap` _(requires client restart)_
   - `chatLogSessionKey`
   - `combatLogSessionKey`
@@ -163,8 +228,9 @@ ___
 A new keybind for smart interaction with the game world:
 - Loots mobs
 - Skins mobs
-- Interacts with nearby objects (ore veins, chairs, doors, mailboxes, etc.)
+- Interacts with nearby objects (ore veins, chairs, doors, mailboxes, portals, feasts, battleground flags, etc.)
 - Highlights the current interaction target (toggle with `interactionHighlight`)
+- Picks only the kinds of targets you choose: loot, skinning, quest givers, vendors, herbs, portals, chairs and more (`interactionMask`)
 - Can be bound under Key Bindings > Awesome Wotlk Keybinds > Interaction Button
 - Can be used in macros: `/interact` or `/interact [@mouseover]` (standard Blizzard modifiers apply)
 
@@ -198,10 +264,13 @@ With MSDF enabled, each character is generated the first time it appears in a fo
 5. Wait for `Generation complete.`, then relaunch the game. The standard range counts as done once at least 95% of the font's characters in it were written. Ctrl+C closes the console at any time.
 
 ### AwesomeCVar Addon
-![AwesomeCVar Preview](https://raw.githubusercontent.com/noname08662/awesome_wotlk/refs/heads/main/docs/assets/awesome_cvar_3.1.png)
+![AwesomeCVar Preview](https://raw.githubusercontent.com/noname08662/awesome_wotlk/refs/heads/main/docs/assets/awesome_cvar_3.2.png)
+
+### Action Camera
+The action camera adds a more dynamic view, with options for camera pitch, shoulder offset, target focus and head movement. Configure it with the retail-style [ActionCam](https://warcraft.wiki.gg/wiki/CVar_ActionCam) console presets and CVars. The bundled `DynamicCam` addon can adjust these settings automatically for situations such as combat, mounting and being in a city; open it with `/dc`.
 
 ### Nameplate Features
-To benefit from some of the new nameplate functionality (such as castbars on all targets or class-colored bars), you must use AwesomeWotLK-aware addons.
+To benefit from some of the new nameplate functionality (such as class-colored bars), you must use AwesomeWotLK-aware addons. The game's own cast bars on all nameplates (`nameplateCastBars`) work without one.
 If you are using [ElvUI](https://github.com/ElvUI-WotLK/ElvUI) (or any of its forks), you will need [this plugin](https://github.com/noname08662/ElvUI_Extras), [this plugin](https://github.com/Zidras/ElvUI_ProjectZidras), or both to take full advantage of this mod.
 
 ___
@@ -210,7 +279,7 @@ ___
 1. Download the latest [release](https://github.com/noname08662/awesome_wotlk/releases)
 2. Extract all files to your game's root folder
 3. Run `AwesomeWotlkPatch.exe` (you should see a confirmation message), or drag `Wow.exe` onto `AwesomeWotlkPatch.exe`
-4. To update, download the new release and replace `AwesomeWotlkLib.dll` and the `Interface\AddOns\AwesomeCVar` folder (plus anything the release notes mention). AwesomeCVar's About tab tells you when the two don't match
+4. To update, download the new release and replace `AwesomeWotlkLib.dll` and the `Interface\AddOns\AwesomeCVar` and `Interface\AddOns\DynamicCam` folders (plus anything the release notes mention). AwesomeCVar's About tab tells you when the two don't match
 
 ___
 
@@ -224,3 +293,4 @@ ___
 - [skia](https://github.com/google/skia) - [License](https://github.com/google/skia/blob/main/LICENSE)
 - [unordered_dense](https://github.com/martinus/unordered_dense) - [License](https://github.com/martinus/unordered_dense/blob/main/LICENSE)
 - [LuaJIT](https://luajit.org/) - [License](https://github.com/noname08662/awesome_wotlk/blob/main/licenses/luajit.txt)
+- [DynamicCam](https://github.com/Mpstark/DynamicCam) - [License](https://github.com/mpstark/DynamicCam/blob/master/LICENSE)

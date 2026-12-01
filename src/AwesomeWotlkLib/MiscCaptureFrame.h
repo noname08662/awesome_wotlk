@@ -272,7 +272,7 @@ inline MatteResult writeCapturePng(const std::string& path, const StripReader& r
                 const size_t i = (y - y0) * width + x;
                 const int alpha = matteAlpha(black_rows[i], white_rows[i]);
                 if (alpha == 0) { continue; }
-                const size_t offset = (static_cast<size_t>(y - min_y) * box_w + (x - min_x)) * 4;
+                const size_t offset = ((y - min_y) * box_w + (x - min_x)) * 4;
                 writeMattePixel(black_rows[i], alpha, std::span(rgba).subspan(offset).first<4>());
             }
         }

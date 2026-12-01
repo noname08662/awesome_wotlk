@@ -1,16 +1,20 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 
 #include "BaseTypes.h"
+#include "Constants.h"
 
 #include "Character/CCharacterComponent.h"
 #include "DB/ClientDB.h"
 #include "DB/DBRecords.h"
 #include "FX/CEffect.h"
 #include "FX/CMissile.h"
+#include "Game/CGChat.h"
 #include "Game/CGGameUI.h"
 #include "M2/CM2Model.h"
 #include "M2/CM2Scene.h"
@@ -19,9 +23,15 @@
 #include "ObjectManager/ObjectManager.h"
 #include "ObjectManager/ObjectManagerEnums.h"
 #include "Spell/CGSpellBook.h"
+#include "UI/CGChatBubbleFrame.h"
+#include "Widget/CSimpleCamera.h"
 
-class CGNamePlateFrame;
+class CDataStore;
 class CGWorldFrame;
+class CGChatBubbleFrame;
+class CGNamePlateFrame;
+struct VehicleRec;
+struct VehicleSeatRec;
 
 class CGUnit_C : public CGObject_C {
 public:
@@ -72,6 +82,10 @@ public:
         eEffectWeaponTrail = 0x9,
         eEffectNone = 0xA,
         eNumEffects = 0xA,
+    };
+
+    enum AnimStateFlags : uint32_t {
+        eAnimStateCastNotInterruptible = 0x8,
     };
 
     struct VirtualItemPackedAttributes {
@@ -150,9 +164,11 @@ public:
     unk_t _unk_980[3];
     uint32_t virtual_weap_display_info_id_[3];
     VirtualItemPackedAttributes virtual_weap_attributes_[3];
-    unk_t _unk_9BC[29];
+    unk_t _unk_9BC;
+    uint32_t mount_display_id_;
+    unk_t _unk_9C4[27];
     uint32_t creature_flags_;
-    unk_t _unk_A34;
+    AnimStateFlags anim_state_flags_;
     uint32_t model_flags_;
     uint32_t _unk_A3C[8];
     int8_t spell_flag_;
@@ -167,14 +183,19 @@ public:
     uint32_t channel_start_time_;
     uint32_t channel_end_time_;
     uint32_t _unk_A8C;
-    uint32_t _unk_A90[44];
+    uint32_t _unk_A90[4];
+    float smooth_facing_;
+    float smooth_facing_velocity_;
+    uint32_t _unk_AA8[25];
+    float selection_radius_;
+    uint32_t _unk_B10[12];
     CM2Model* _model_B4C;
     CM2Model* _model_B44;
     unk_t _unk_B48;
     CCharacterComponent* comp_;
     unk_t _unk_B50[58];
     CGNamePlateFrame* nameplate_;
-    CSimpleFrame* chat_bubble_;
+    CGChatBubbleFrame* chat_bubble_;
     unk_t _unk_C40[4];
     UnitAuraData auras_;
     uint32_t auras_count_;
@@ -201,6 +222,7 @@ public:
     HOOKKIT_HOOK(getUnitReaction, 0x007251C0, hookkit::Conv::eThiscall, UnitReaction, CGUnit_C*, CGUnit_C*);
     HOOKKIT_HOOK(canAssist, 0x007293D0, hookkit::Conv::eThiscall, bool, CGUnit_C*, CGUnit_C*, char);
     HOOKKIT_HOOK(canAttack, 0x00729A70, hookkit::Conv::eThiscall, bool, CGUnit_C*, CGUnit_C*);
+    HOOKKIT_HOOK(canBeSpellClickedByLocalPlayer, 0x00723050, hookkit::Conv::eThiscall, bool, CGUnit_C*, CGUnit_C*);
     // canAttack without its mount and possession gates
     HOOKKIT_HOOK(canAttackAny, 0x00729740, hookkit::Conv::eThiscall, bool, CGUnit_C*, CGUnit_C*);
     // same faction group, neither charmed, can't attack
@@ -212,12 +234,42 @@ public:
     HOOKKIT_HOOK(getName, 0x0072A000, hookkit::Conv::eThiscall, const char*, CGUnit_C*, void*, char);
     HOOKKIT_HOOK(getMissleTargetPos, 0x0071A720, hookkit::Conv::eThiscall, int, CGUnit_C*, Vec3f*);
     HOOKKIT_HOOK(isVisible, 0x00715720, hookkit::Conv::eThiscall, bool, CGUnit_C*, CGWorldFrame*, Vec3f*);
+    HOOKKIT_HOOK(applyAlpha, 0x0071AC30, hookkit::Conv::eThiscall, void, CGUnit_C*, uint32_t);
+    HOOKKIT_HOOK(chatBubbleShow, 0x00720010, hookkit::Conv::eThiscall, void, CGUnit_C*, ChatType, const char*);
+    HOOKKIT_HOOK(chatBubbleRemove, 0x007157E0, hookkit::Conv::eThiscall, void, CGUnit_C*);
+    HOOKKIT_HOOK(getStandBox, 0x0071ED80, hookkit::Conv::eThiscall, AaBox*, CGUnit_C*, AaBox*);
+    HOOKKIT_HOOK(getCanFly, 0x0071B810, hookkit::Conv::eThiscall, uint32_t, CGUnit_C*);
+    // vehicle, seat, start time, end time
+    HOOKKIT_HOOK(vehiclePassengerUpdateWorldCameraState, 0x0074C0E0, hookkit::Conv::eThiscall, void, CGUnit_C*,
+        const VehicleRec*, const VehicleSeatRec*, uint32_t, uint32_t);
+    // works out eAnimStateCastNotInterruptible for a cast of the spell, returns the new bit
+    HOOKKIT_HOOK(processCastNotInterruptible, 0x007262E0, hookkit::Conv::eThiscall, bool, CGUnit_C*, const SpellRec*);
+    // the bit, false while the active player has no interrupt or silence at all
+    HOOKKIT_HOOK(isCastNotInterruptible, 0x0071AB20, hookkit::Conv::eThiscall, bool, CGUnit_C*);
+    // spell, target, cast time
+    HOOKKIT_HOOK(setUICastingSpell, 0x0072AB60, hookkit::Conv::eThiscall, void, CGUnit_C*, int, const guid_t*, int);
+    // spell, duration
+    HOOKKIT_HOOK(setUIChannelSpell, 0x0072AD20, hookkit::Conv::eThiscall, void, CGUnit_C*, int, int);
+    // spell, target, start time, end time
+    HOOKKIT_HOOK(setUICastingDirect, 0x0072AC50, hookkit::Conv::eThiscall, void, CGUnit_C*, int, const guid_t*,
+        uint32_t, uint32_t);
+    // spell, start time, end time
+    HOOKKIT_HOOK(setUIChannelDirect, 0x0072AE00, hookkit::Conv::eThiscall, void, CGUnit_C*, int, uint32_t, uint32_t);
+    // aura packet, update all
+    HOOKKIT_HOOK(onAuraUpdate, 0x0072F5D0, hookkit::Conv::eThiscall, void, CGUnit_C*, CDataStore*, int);
+    // time
+    HOOKKIT_HOOK(updateSpellCastBars, 0x00720E50, hookkit::Conv::eThiscall, void, CGUnit_C*, uint32_t);
+    HOOKKIT_HOOK(stopNamePlateSpellbar, 0x00715B20, hookkit::Conv::eThiscall, void, CGUnit_C*);
+
+    bool hasMountInStandBox() const {
+        return static_cast<int32_t>(descriptors_->mountdisplayid) > 0 && mount_display_id_ != 0;
+    }
 
     bool isFriendly(CGUnit_C* player = object_mgr::get<CGUnit_C>(object_mgr::getPlayerGuid(), eTypemaskPlayer)) const {
         if (!player) { return false; }
         UnitReaction reaction = player->getUnitReaction(const_cast<CGUnit_C*>(this));
         return (reaction >= eReactionFriendly) ||
-            (reaction == eReactionNeutral && !player->canAttack(const_cast<CGUnit_C*>(this)));
+            (reaction == eReactionNeutral && !player->canAttackAny(const_cast<CGUnit_C*>(this)));
     }
 
     float getInteractDistanceSq() const {
@@ -228,6 +280,8 @@ public:
 
     bool isLootable() const { return (getValue<uint32_t>(eUnitDynamicFlags) & eUnitDynflagLootable) != 0; }
 
+    bool isOnTaxi() const { return (getValue<uint32_t>(eUnitFieldFlags) & eUnitFlagOnTaxi) != 0; }
+
     bool isNamedUnit() {
         const char* name = this->getName(nullptr, 1);
         if (name == nullptr) { return false; }
@@ -237,7 +291,7 @@ public:
     }
 
     bool namePointFinal() {
-        CM2Model* name_model = this->highlight_model_;
+        CM2Model* name_model = this->world_model_;
         return name_model != nullptr && this->isReadyToDraw() && name_model->isLoaded(0, 0) != 0 &&
             this->nameChainPlaced();
     }
@@ -245,7 +299,7 @@ public:
     bool readyForPlate() {
         if (!this->isNamedUnit()) { return false; }
         if (this->namePointFinal()) { return true; }
-        const CM2Model* name_model = this->highlight_model_;
+        const CM2Model* name_model = this->world_model_;
         if (name_model == nullptr) { return true; }
         constexpr uint32_t kNamePointWaitMs = 1000;
         const uint32_t born = std::max(name_model->init_time_, name_model->chainRoot()->init_time_);
@@ -259,15 +313,15 @@ public:
     }
 
     bool nameChainPlaced() const {
-        if (highlight_model_ == nullptr) { return false; }
-        const CM2Model* root = highlight_model_->chainRoot();
+        if (world_model_ == nullptr) { return false; }
+        const CM2Model* root = world_model_->chainRoot();
         if ((root->flags10_ & CM2Model::eWorldTransformSet) == 0) { return false; }
         const Mat4f& w = root->world_transform_;
         return w[3][0] != 0.0f || w[3][1] != 0.0f || w[3][2] != 0.0f;
     }
 
     // 0x0072B2F5
-    bool inPlateRange() {
+    bool inPlateRange(float max_distance_sq = game_ui::nameplate_max_distance_sq) {
         const CGCamera* camera = CGCamera::get{}();
         auto* target = camera != nullptr ? object_mgr::get<CGUnit_C>(camera->target_guid_, eTypemaskUnit) : nullptr;
         if (target == nullptr || target == this) { return false; }
@@ -277,7 +331,7 @@ public:
         this->getPosition(to);
         const Vec3f d = to - from;
         const auto sq = [](float v) { return static_cast<double>(v) * v; };
-        if (sq(d.y) + sq(d.x) + sq(d.z) <= game_ui::nameplate_max_distance_sq) { return true; }
+        if (sq(d.y) + sq(d.x) + sq(d.z) <= max_distance_sq) { return true; }
         const auto* map = client_db::getRowById<MapRec>("map", game_ui::current_map_id);
         return map != nullptr && map->instance_type == MapRec::kInstanceArena;
     }
@@ -293,4 +347,111 @@ public:
             (this->entry_->type & eTypemaskPlayer) != 0 ? player->isSameSideFriend(this) : !player->canAttackAny(this);
         return (friendly ? game_ui::nameplate_show_friends : game_ui::nameplate_show_enemies)->int_value_ != 0;
     }
+
+    // retail's nameplateOtherAtBase gate
+    bool canPutPlateAtBase() {
+        auto* player = object_mgr::get<CGUnit_C>(object_mgr::getPlayerGuid(), eTypemaskPlayer);
+        return player == nullptr || this->getUnitReaction(player) <= eReactionHostile;
+    }
+
+    // retail's nameplate base point
+    Vec3f plateBasePosition(CSimpleCamera* camera, float selection_radius) {
+        Vec3f pos;
+        this->getPosition(pos);
+        Vec3f forward;
+        camera->getForwardVector(&forward);
+        float fx = forward.x;
+        float fy = forward.y;
+        const float length_sq = fx * fx + fy * fy;
+        if (length_sq > 2.3841858e-7f) {
+            const float inv = 1.0f / std::sqrt(length_sq);
+            fx *= inv;
+            fy *= inv;
+        }
+        const float half = (selection_radius >= 0.0f ? std::min(selection_radius, 100.0f) : 0.0f) * 0.5f;
+        pos.x -= half * fx;
+        pos.y -= half * fy;
+        return pos;
+    }
+
+    bool castBitSkipped() const {
+        const guid_t guid = this->getGuid();
+        return guid != object_mgr::getTargetGuid() && guid != object_mgr::getFocusGuid() &&
+            guid != object_mgr::getPlayerGuid();
+    }
+
+    void processSkippedCastBit(int spell_id) {
+        if (!this->castBitSkipped()) { return; }
+        SpellRec spell;
+        if (SpellRec::getRecord(static_cast<uint32_t>(spell_id), &spell)) {
+            static_cast<void>(this->processCastNotInterruptible(&spell));
+        }
+    }
+
+    bool recheckSkippedCastBit() {
+        if ((this->cast_spell_id_ == 0 && this->channel_spell_id_ == 0) || !this->castBitSkipped()) { return false; }
+        SpellRec spell;
+        if (!SpellRec::getRecord(this->cast_spell_id_, &spell) &&
+            !SpellRec::getRecord(this->channel_spell_id_, &spell)) {
+            return false;
+        }
+        if (spell.prevention_type != SpellRec::ePreventionSilence) { return false; }
+        const bool before = this->isCastNotInterruptible();
+        static_cast<void>(this->processCastNotInterruptible(&spell));
+        return this->isCastNotInterruptible() != before;
+    }
+
+    float distanceToSq(CGUnit_C* other) {
+        Vec3f this_pos{};
+        Vec3f other_pos{};
+        this->getPosition(this_pos);
+        other->getPosition(other_pos);
+        return (other_pos - this_pos).lengthSq();
+    }
+
+    CGChatBubbleFrame* attachChatBubble(CSimpleFrame* wf, const char* text, const ColorBGRA<>& color) {
+        this->chatBubbleRemove();
+        CGChatBubbleFrame* bubble = CGChatBubbleFrame::getNew{}(wf);
+        this->chat_bubble_ = bubble;
+        const guid_t guid = this->getGuid();
+        bubble->initialize(&guid, text, &color);
+        return bubble;
+    }
+
+    bool inChatBubbleShowRange(CGUnit_C* other) {
+        return this->distanceToSq(other) <= CGChatBubbleFrame::engine_range_sq;
+    }
+
+    bool inChatBubbleView(CGUnit_C* other) {
+        if (this->world_obj_ == nullptr || CMapEntity::isDrawn{}(this->world_obj_) == 0) { return false; }
+        return this->distanceToSq(other) < CGChatBubbleFrame::engine_range_sq;
+    }
+
+    void showChatBubble(CSimpleFrame* parent, CGUnit_C* player, const char* text, const ColorBGRA<>& color,
+        uint32_t received, int32_t extra_duration) {
+        CGChatBubbleFrame* bubble = this->attachChatBubble(parent, text, color);
+        bubble->show_time_ = received;
+        bubble->duration_ += extra_duration;
+        if (!this->inChatBubbleView(player)) { bubble->hold(); }
+    }
+
+    // retail UpdateObjectSelectionRadius's box radius; camera_action_cam::selectionRadius (CameraActionCamTarget.h) is
+    // a copy for the engine-free camera_lab, keep the two in sync
+    static float selectionRadius(float extent_x, float extent_y, float true_scale) {
+        if (!(std::fabs(extent_x) >= kNonZero) && !(std::fabs(extent_y) >= kNonZero)) { return 1.2f; }
+        const float scaled = (true_scale * std::sqrt(extent_x * extent_x + extent_y * extent_y)) * 0.5f;
+        float radius = std::sqrt(scaled);
+        if (scaled > 1.2f) { radius += std::sqrt(scaled - 1.2f) * (scaled - 1.2f) * 0.15f; }
+        return radius;
+    }
+
+    // retail's selection radius
+    float selectionRadius() {
+        AaBox box;
+        this->getStandBox(&box);
+        const Vec3f size = box.size();
+        return selectionRadius(size.x, size.y, this->getTrueScale());
+    }
 };
+
+static_assert(offsetof(CGUnit_C, smooth_facing_) == 0xAA0);

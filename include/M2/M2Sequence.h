@@ -1,5 +1,10 @@
 #pragma once
 
+#include <cstdint>
+
+#include "Async/Async.h"
+#include "Lib/Storm.h"
+
 class CM2Shared;
 class CM2Model;
 

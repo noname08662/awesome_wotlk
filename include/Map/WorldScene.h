@@ -33,6 +33,8 @@ public:
     HOOKKIT_HOOK(testBox, 0x009839E0, hookkit::Conv::eThiscall, int, CWFrustum*, const AaBox*);
     // corners
     HOOKKIT_HOOK(setCorners, 0x00984240, hookkit::Conv::eThiscall, void, CWFrustum*, const Vec3f*);
+    HOOKKIT_HOOK(ctor, 0x00601650, hookkit::Conv::eThiscall, CWFrustum*, CWFrustum*);
+    HOOKKIT_HOOK(dtor, 0x00603CF0, hookkit::Conv::eThiscall, void, CWFrustum*);
 };
 
 static_assert(sizeof(CWFrustum) == 0xFC);

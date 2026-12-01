@@ -1,5 +1,11 @@
 #pragma once
 
+#include <cstdint>
+
+#include "Graphics/CGxShader.h"
+#include "Graphics/GraphicsEnums.h"
+#include "Lib/Storm.h"
+
 class CShaderEffect {
 public:
     inline static auto& alpha_op_arr = *reinterpret_cast<GxTexOp (*)[8]>(0x00AF59E8);

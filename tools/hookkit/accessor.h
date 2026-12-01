@@ -33,13 +33,11 @@ consteval std::string_view valueSignature() {
 }
 
 consteval bool namesClosure(std::string_view signature) {
-    return signature.find("<lambda_") != std::string_view::npos ||
-           signature.find("(lambda") != std::string_view::npos;
+    return signature.find("<lambda_") != std::string_view::npos || signature.find("(lambda") != std::string_view::npos;
 }
 
 template <typename T, auto Factory>
-inline constexpr bool kIsNamedFactory =
-    std::is_same_v<std::remove_cv_t<decltype(Factory)>, DefaultConstruct<T>> ||
+inline constexpr bool kIsNamedFactory = std::is_same_v<std::remove_cv_t<decltype(Factory)>, DefaultConstruct<T>> ||
     (std::is_pointer_v<decltype(Factory)> && std::is_function_v<std::remove_pointer_t<decltype(Factory)>>);
 }  // namespace detail
 

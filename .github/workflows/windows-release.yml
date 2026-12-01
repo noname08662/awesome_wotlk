@@ -40,6 +40,7 @@ jobs:
 
           Copy-Item "${{ github.workspace }}\addons\AwesomeCVar" "$staging\Interface\AddOns\AwesomeCVar" -Recurse
           Copy-Item "${{ github.workspace }}\addons\Flash" "$staging\Interface\AddOns\Flash" -Recurse
+          Copy-Item "${{ github.workspace }}\addons\DynamicCam" "$staging\Interface\AddOns\DynamicCam" -Recurse
 
           Copy-Item "${{ github.workspace }}\build\bin\Release\AwesomeWotlkPatch.exe" "$staging\"
           Copy-Item "${{ github.workspace }}\build\bin\Release\AwesomeWotlkLib.dll" "$staging\"

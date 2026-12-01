@@ -21,14 +21,18 @@
 #include "Extensions.h"
 #include "Utils.h"
 
+#include "include/FrameScript/FrameScript.h"
+#include "include/FrameScript/FrameScriptEnums.h"
 #include "include/Graphics/CGxDeviceD3d.h"
 #include "include/Lib/Storm.h"
 #include "include/Math/Math.h"
+#include "include/ObjectManager/CGUnit_C.h"
 #include "include/System/System.h"
 #include "include/Texture/CTexture.h"
 #include "include/Widget/CCooldown.h"
 #include "include/Widget/CSimpleTexture.h"
 #include "include/Widget/CSimpleTop.h"
+#include "include/World/FrameTime.h"
 
 namespace {
 HOOKKIT_BIND(os::clipboardGetStr_hook, [](HWND hwnd) {
@@ -246,7 +250,7 @@ HOOKKIT_BIND(CGxDevice::initUIShaders_hook, []() {
 // past the end it holds the last step like the engine's reverse hold
 HOOKKIT_BIND(CCooldown::onLayoutFrameSizeChanged_hook, [](CLayoutFrame* layout_frame, const Rectf* rect) -> int {
     const int res = CCooldown::onLayoutFrameSizeChanged_hook{}(layout_frame, rect);
-    auto* self = static_cast<CCooldown*>(layout_frame);
+    auto* self = reinterpret_cast<CCooldown*>(layout_frame);
     if (self->is_shown_ == 0 || self->duration_ == 0) { return res; }
     const uint32_t elapsed = static_cast<uint32_t>(os::getAsyncTimeMs{}()) - self->start_time_;
     self->elapsed_time_ = std::min(elapsed, self->duration_ - 1);
@@ -259,13 +263,112 @@ void applyCooldownSwipeFix(int enabled) {
 }
 }  // namespace
 
+namespace {
+// the engine never clears the not-interruptible bit, so the units it skips kept the bit of their last cast seen as
+// target, focus or arena opponent. Before the original, so its own cast bar refresh sees the new bit
+HOOKKIT_BIND(CGUnit_C::setUICastingSpell_hook, [](CGUnit_C* self, int spell_id, const guid_t* target, int cast_time) {
+    self->processSkippedCastBit(spell_id);
+    self->setUICastingSpell(spell_id, target, cast_time);
+});
+
+HOOKKIT_BIND(CGUnit_C::setUIChannelSpell_hook, [](CGUnit_C* self, int spell_id, int duration) {
+    self->processSkippedCastBit(spell_id);
+    self->setUIChannelSpell(spell_id, duration);
+});
+
+HOOKKIT_BIND(CGUnit_C::setUICastingDirect_hook,
+    [](CGUnit_C* self, int spell_id, const guid_t* target, uint32_t start_time, uint32_t end_time) {
+        self->processSkippedCastBit(spell_id);
+        self->setUICastingDirect(spell_id, target, start_time, end_time);
+    });
+
+HOOKKIT_BIND(
+    CGUnit_C::setUIChannelDirect_hook, [](CGUnit_C* self, int spell_id, uint32_t start_time, uint32_t end_time) {
+        self->processSkippedCastBit(spell_id);
+        self->setUIChannelDirect(spell_id, start_time, end_time);
+    });
+
+HOOKKIT_BIND(CGUnit_C::onAuraUpdate_hook, [](CGUnit_C* self, CDataStore* msg, int update_all) {
+    self->onAuraUpdate(msg, update_all);
+    if (!self->recheckSkippedCastBit()) { return; }
+    CGUnit_C::updateSpellCastBars_hook::viaDetour(self, frame_time::cur_time_ms);
+    const guid_t guid = self->getGuid();
+    const auto event = self->isCastNotInterruptible() ? FrameScriptEvents::eUnitSpellcastNotInterruptible
+                                                      : FrameScriptEvents::eUnitSpellcastInterruptible;
+    framescript::sendUnitSignal{}(&guid, static_cast<int>(event));
+});
+
+void applyCastInterruptibleFix(int enabled) {
+    if ((enabled != 0) == CGUnit_C::setUICastingSpell_hook::attached.load()) { return; }
+    hookkit::HookTransaction tx;
+    if (!tx) { return; }
+    if (enabled != 0) {
+        tx.attach(CGUnit_C::setUICastingSpell_hook{}, CGUnit_C::setUIChannelSpell_hook{},
+            CGUnit_C::setUICastingDirect_hook{}, CGUnit_C::setUIChannelDirect_hook{}, CGUnit_C::onAuraUpdate_hook{});
+    } else {
+        tx.detach(CGUnit_C::setUICastingSpell_hook{}, CGUnit_C::setUIChannelSpell_hook{},
+            CGUnit_C::setUICastingDirect_hook{}, CGUnit_C::setUIChannelDirect_hook{}, CGUnit_C::onAuraUpdate_hook{});
+    }
+    static_cast<void>(tx.commit());
+}
+}  // namespace
+
+namespace {
+// OsInputGet reports "no input" only on a PeekMessage that finds nothing, and IEvtInputProcess calls it until then, so
+// a frame's input pass takes every message that arrives meanwhile: once a WM_MOUSEMOVE costs more to handle than the
+// mouse's report interval, the frame runs until the mouse stops
+bool pass_took_move = false;
+
+BOOL WINAPI peekOneMovePerPass(LPMSG msg, HWND hwnd, UINT filter_min, UINT filter_max, UINT remove) {
+    const BOOL available = os::peekMessageImport()(msg, hwnd, filter_min, filter_max, remove);
+    const bool move = available != FALSE && (remove & PM_REMOVE) == 0 &&
+        (msg->message == WM_MOUSEMOVE || msg->message == WM_NCMOUSEMOVE);
+    if (available == FALSE || (move && pass_took_move)) {
+        pass_took_move = false;
+        return FALSE;
+    }
+    pass_took_move = pass_took_move || move;
+    return available;
+}
+
+bool installPeek(bool on) {
+    static constexpr auto kPeekOneMovePerPass = peekOneMovePerPass;
+    static constexpr std::array<uint8_t, 2> kMovEsiMem = {0x8B, 0x35};
+    const auto* site = reinterpret_cast<const uint8_t*>(os::kInputGetPeekMessageRefAddr - kMovEsiMem.size());
+    uintptr_t operand = 0;
+    std::memcpy(&operand, site + kMovEsiMem.size(), sizeof(operand));
+    const auto ours = reinterpret_cast<uintptr_t>(&kPeekOneMovePerPass);
+    if (std::memcmp(site, kMovEsiMem.data(), kMovEsiMem.size()) != 0 ||
+        (operand != os::kPeekMessageImportAddr && operand != ours)) {
+        return false;
+    }
+    pass_took_move = false;
+    return hookkit::forceWrite<uintptr_t>(os::kInputGetPeekMessageRefAddr, on ? ours : os::kPeekMessageImportAddr);
+}
+
+void applyMousePollingFix(int enabled) { static_cast<void>(installPeek(enabled != 0)); }
+}  // namespace
+
 void bug_fixes::initialize(hookkit::HookTransaction& tx) {
     auto& cvars = *extensions::console::kCvarRegistry;
     cvars.add<int>({.name = "uiHalfPixelFix", .init = 1, .min{0}, .max{1}, .on_change = applyHalfPixelFix});
-    cvars.add<int>(
-        {.name = "uiTextureSampling", .init = eBox, .min{eEngine}, .max{eTent}, .on_change = applySamplingMode});
+    cvars.add<int>({
+        .name = "uiTextureSampling",
+        .init = eBox,
+        .min{eEngine},
+        .max{eTent},
+        .on_change = applySamplingMode
+    });
     cvars.add<int>({.name = "uiPixelSnap", .init = 1, .min{0}, .max{1}, .on_change = applyPixelSnap});
     cvars.add<int>({.name = "uiCooldownSwipeFix", .init = 1, .min{0}, .max{1}, .on_change = applyCooldownSwipeFix});
+    cvars.add<int>({
+        .name = "uiCastInterruptibleFix",
+        .init = 1,
+        .min{0},
+        .max{1},
+        .on_change = applyCastInterruptibleFix
+    });
+    cvars.add<int>({.name = "mousePollingFix", .init = 1, .min{0}, .max{1}, .on_change = applyMousePollingFix});
     for (size_t i = 0; i < 2; ++i) {
         CGxShaderExt::define(eGxShaderPixel, kSamplingShaders[i],
             {

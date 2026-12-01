@@ -7,6 +7,7 @@
 #include <bit>
 #include <cctype>
 #include <charconv>
+#include <cmath>
 #include <format>
 #include <memory>
 #include <optional>
@@ -25,12 +26,12 @@
 
 #include "include/DB/DBRecords.h"
 #include "include/FrameScript/FrameScript.h"
+#include "include/Game/CGChat.h"
 #include "include/Game/CGGameUI.h"
 #include "include/Graphics/CGxDevice.h"
 #include "include/Graphics/CGxDeviceD3d.h"
 #include "include/Graphics/ProjectedTexture.h"
 #include "include/Lib/Lua.h"
-#include "include/M2/CM2Model.h"
 #include "include/Math/Primitives.h"
 #include "include/ObjectManager/CGGameObject_C.h"
 #include "include/ObjectManager/CGPlayer_C.h"
@@ -39,6 +40,7 @@
 #include "include/Spell/CSpell_C.h"
 #include "include/System/System.h"
 #include "include/Texture/CTexture.h"
+#include "include/UI/CGChatBubbleFrame.h"
 #include "include/UI/UIBindings.h"
 #include "include/World/CGWorldFrame.h"
 
@@ -378,7 +380,9 @@ HOOKKIT_BIND(CGObject_C::hideHighlightType_hook, [](CGObject_C* self, CGObject_C
 });
 
 void applyInteractionHighlight(int enabled) {
+    misc_interaction::config.highlight = enabled != 0;
     static_cast<void>(hookkit::HookTransaction::reinstallIf(CGObject_C::hideHighlightType_hook{}, enabled != 0));
+    misc_interaction::interact.onHighlightToggled();
 }
 
 // one detour per objectHighlightMode other than eHlDisabled, which runs the engine's
@@ -514,6 +518,236 @@ void applyObjHlMode(int mode, bool changed) {
 }  // namespace
 
 namespace {
+enum ChatBubbleModeFlags : int {
+    eBubblesRaid = 0x1,
+    eBubblesRaidWarning = 0x2,
+    eBubblesBattleground = 0x4,
+    eBubblesWhisper = 0x8,
+    eBubblesGuild = 0x10,
+    eBubblesModeMax = 0x1F,
+};
+
+struct ChatBubbleSettings {
+    int mode = 0;
+    int channels = 0;
+    bool with_plates = false;
+    bool self = true;
+    bool late = false;
+    int32_t extra_duration_ms = 0;
+    float placement = 0.0f;
+    float placement_plate = 15.0f;
+
+    [[nodiscard]]
+    bool typeShown(ChatType type) const {
+        if (const CVar* cvar = chat::bubbleCVar(type)) { return cvar->int_value_ != 0; }
+        switch (type) {
+            case eChatTypeRaid:
+            case eChatTypeRaidLeader:
+                return (mode & eBubblesRaid) != 0;
+            case eChatTypeRaidWarning:
+                return (mode & eBubblesRaidWarning) != 0;
+            case eChatTypeBattleground:
+            case eChatTypeBattlegroundLeader:
+                return (mode & eBubblesBattleground) != 0;
+            case eChatTypeWhisper:
+            case eChatTypeWhisperForeign:
+                return (mode & eBubblesWhisper) != 0;
+            case eChatTypeGuild:
+            case eChatTypeOfficer:
+                return (mode & eBubblesGuild) != 0;
+            default:
+                return false;
+        }
+    }
+
+    // none when the speaker gets no bubble for this message
+    [[nodiscard]]
+    std::optional<ColorBGRA<>> bubbleColor(
+        guid_t speaker, ChatType type, const char* text, const char* channel_name) const {
+        if (text == nullptr || *text == '\0') { return std::nullopt; }
+        if (!self && speaker == object_mgr::getPlayerGuid()) { return std::nullopt; }
+        if (type != eChatTypeChannel) {
+            if (!typeShown(type)) { return std::nullopt; }
+            return chat::messageColor(type);
+        }
+        // by name, not AddChatMessage's own lookup: the Lua events since may have left a channel and moved the array
+        const chat::ChatChannel* channel = chat::findChannel(channel_name);
+        if (channel == nullptr) { return std::nullopt; }
+        const int32_t id = channel->zone_channel_id;
+        if (id < 0 || id >= 32 || (channels & (1 << id)) == 0) { return std::nullopt; }
+        return chat::messageColor(type, channel);
+    }
+};
+
+ChatBubbleSettings chat_bubble_settings;
+
+// a message whose speaker gets its bubble once loaded, while the bubble would still be up
+struct LateBubble {
+    guid_t speaker{};
+    ColorBGRA<> color;
+    uint32_t received{};
+    int32_t duration{};
+    std::string text;
+};
+
+struct LateBubbles {
+    TSGrowableArray<LateBubble> list{.chunk = 32};
+
+    // one per speaker, the newest
+    void add(guid_t speaker, const char* text, const ColorBGRA<>& color) {
+        const uint32_t now = os::getAsyncTimeMs{}();
+        list.erase_if([speaker, now](const LateBubble& late) {
+            return late.speaker == speaker || CGChatBubbleFrame::timedOut(late.received, late.duration, now);
+        });
+        const int32_t duration =
+            CGChatBubbleFrame::computeDuration(text, false) + chat_bubble_settings.extra_duration_ms;
+        list.push_back({.speaker = speaker, .color = color, .received = now, .duration = duration, .text = text});
+    }
+
+    void drop(guid_t speaker) {
+        list.erase_if([speaker](const LateBubble& late) { return late.speaker == speaker; });
+    }
+
+    // every frame while any wait: speakers loaded since get their bubble, timed out messages go
+    void showAll() {
+        if (list.empty()) { return; }
+        auto* player = object_mgr::get<CGPlayer_C>(object_mgr::getPlayerGuid(), eTypemaskPlayer);
+        CGWorldFrame* world_frame = CGWorldFrame::get();
+        if (player == nullptr || world_frame == nullptr) { return; }
+        const uint32_t now = os::getAsyncTimeMs{}();
+        list.erase_if([player, world_frame, now](const LateBubble& late) {
+            if (CGChatBubbleFrame::timedOut(late.received, late.duration, now)) { return true; }
+            auto* unit = object_mgr::get<CGUnit_C>(late.speaker, eTypemaskUnit);
+            if (unit == nullptr || unit->world_obj_ == nullptr) { return false; }
+            if (unit->nameplate_ != nullptr && !chat_bubble_settings.with_plates) { return false; }
+            unit->showChatBubble(world_frame, player, late.text.c_str(), late.color, late.received,
+                chat_bubble_settings.extra_duration_ms);
+            return true;
+        });
+    }
+
+    void clear() { list.clear(); }
+};
+
+LateBubbles late_bubbles;
+
+// AddChatMessage's push text; push type; call ChatBubbleShow, the function's only caller
+HOOKKIT_NAMED_BIND_RAW(chatBubbleShow_site, 0x0050A96E, 0x0050A975) {
+    constexpr uintptr_t kJmpback = chatBubbleShow_site::target();
+    const uintptr_t show_chat_bubble = HOOKKIT_LAMBDA_ADDR([](CGUnit_C* self, ChatType type, const char* text,
+                                                               const char* channel_name) {
+        const ChatBubbleSettings& s = chat_bubble_settings;
+        const guid_t guid = self->getGuid();
+        const std::optional<ColorBGRA<>> color = s.bubbleColor(guid, type, text, channel_name);
+        if (!color || (self->nameplate_ != nullptr && !s.with_plates)) { return; }
+        if (s.late) { late_bubbles.drop(guid); }
+        if (self->world_obj_ == nullptr) {
+            if (s.late) { late_bubbles.add(guid, text, *color); }
+            return;
+        }
+
+        auto* player = object_mgr::get<CGPlayer_C>(object_mgr::getPlayerGuid(), eTypemaskPlayer);
+        if (player == nullptr || (!s.late && !self->inChatBubbleShowRange(player))) { return; }
+        self->showChatBubble(CGWorldFrame::get(), player, text, *color, os::getAsyncTimeMs{}(), s.extra_duration_ms);
+    });
+    return CallsiteTrampolineBuilder{}
+        .step(pushMem(Reg::eBp, 0x18))  // channel name
+        .step(pushReg(Reg::eAx))
+        .step(pushReg(Reg::eDi))
+        .step(pushReg(Reg::eCx))
+        .assertOnBuildFailure()
+        .build(show_chat_bubble, jmpTo(kJmpback));
+};
+
+// AddChatMessage's speaker lookup for the bubble
+HOOKKIT_NAMED_BIND_RAW(chatBubbleSpeaker_site, 0x0050A911, {"found", 0x0050A91A}, {"missing", 0x0050A975}) {
+    const uintptr_t keep_late = HOOKKIT_LAMBDA_ADDR(
+        [](CGUnit_C* unit, guid_t speaker, ChatType type, const char* text, const char* channel_name) {
+            if (unit == nullptr && speaker != 0 && type != eChatTypeMonsterSay && type != eChatTypeMonsterYell) {
+                if (const std::optional<ColorBGRA<>> color =
+                        chat_bubble_settings.bubbleColor(speaker, type, text, channel_name)) {
+                    late_bubbles.add(speaker, text, *color);
+                }
+            }
+            return unit;
+        });
+    constexpr uintptr_t kFound = chatBubbleSpeaker_site::target("found");
+    constexpr uintptr_t kMissing = chatBubbleSpeaker_site::target("missing");
+    return CallsiteTrampolineBuilder{}
+        .scratchReg(Reg::eDx)  // eax holds the unit until it's pushed
+        .step(addReg(Reg::eSp, 0x14))
+        .step(pushMem(Reg::eBp, 0x18))     // channel name
+        .step(pushLea(Reg::eBp, -0x100C))  // translated text
+        .step(pushReg(Reg::eDi))           // type
+        .step(pushMem(Reg::eBp, 0x28))     // sender guid
+        .step(pushMem(Reg::eBp, 0x24))
+        .step(pushReg(Reg::eAx))
+        .assertOnBuildFailure()
+        .build(keep_late, branchOnResult(jmpTo(kFound), jmpTo(kMissing), movRegReg(Reg::eCx, Reg::eAx)));
+};
+
+HOOKKIT_NAMED_BIND_RAW(nameBubbleGate_site, 0x00729D00, {"hidden", 0x00729F31}, {"shown", 0x00729D0D}) {
+    const uintptr_t hides_name = HOOKKIT_LAMBDA_ADDR([](const CGUnit_C* unit) {
+        const CGChatBubbleFrame* bubble = unit->chat_bubble_;
+        return bubble != nullptr && !bubble->held();
+    });
+    constexpr uintptr_t kHidden = nameBubbleGate_site::target("hidden");
+    constexpr uintptr_t kShown = nameBubbleGate_site::target("shown");
+    return CallsiteTrampolineBuilder{}
+        .assertOnBuildFailure()
+        .step(pushReg(Reg::eSi))  // unit
+        .build(hides_name, branchOnResult(ResultWidth::eByte, jmpTo(kHidden), jmpTo(kShown)));
+};
+
+// raised in yards over the head, or sitting on the speaker's drawn plate
+HOOKKIT_BIND(CGChatBubbleFrame::render_hook, [](CGChatBubbleFrame* self, CGWorldFrame* wf) {
+    const auto* unit = object_mgr::get<CGUnit_C>(self->unit_, eTypemaskUnit);
+    if (unit == nullptr || self->position_valid_ == 0) { return; }
+
+    const CGNamePlateFrame* plate = unit->nameplate_;
+    const bool on_plate = chat_bubble_settings.with_plates && plate != nullptr && plate->is_drawn_ != 0;
+    Vec3f world = self->world_position_;
+    if (!on_plate) { world.z += chat_bubble_settings.placement; }
+
+    Vec3f screen{};
+    int mask = 0;
+    wf->getScreenCoords(&world, &screen, &mask);
+    if (mask == 0) { return; }
+    if (on_plate) {
+        const Rectf& rect = plate->rect_;
+        screen.x = (rect.left + rect.right) * 0.5f - wf->rect_.left;
+        screen.y = rect.top - wf->rect_.bottom + chat_bubble_settings.placement_plate * math::ddcPerUiUnit();
+    }
+    self->place(wf, screen);
+});
+
+void applyChatBubbles() {
+    const auto& cvars = *extensions::console::kCvarRegistry;
+    const float range = cvars.get<"chatBubblesDistance", float>();
+    ChatBubbleSettings& s = chat_bubble_settings;
+    s.mode = cvars.get<"chatBubblesDisplayMode", int>();
+    s.channels = cvars.get<"chatBubblesChannels", int>();
+    s.with_plates = cvars.get<"chatBubblesNameplates", int>() != 0;
+    s.self = cvars.get<"chatBubblesSelf", int>() != 0;
+    s.late = cvars.get<"chatBubblesLate", int>() != 0;
+    s.extra_duration_ms = static_cast<int32_t>(std::lround(cvars.get<"chatBubblesExtraDuration", float>() * 1000.0f));
+    s.placement = cvars.get<"chatBubblesPlacement", float>();
+    s.placement_plate = cvars.get<"chatBubblesPlacementNameplate", float>();
+
+    CGChatBubbleFrame::engine_range_sq = range * range;
+    CGChatBubbleFrame::max_width = CGChatBubbleFrame::kEngineMaxWidth * cvars.get<"chatBubblesWidthScale", float>();
+    // jz -> jmp
+    hookkit::forceWrite(CGChatBubbleFrame::kNamePlateRemoveJzAddr, s.with_plates ? uint8_t{0xEB} : uint8_t{0x74});
+    const bool show_site = s.with_plates || !s.self || s.late || s.mode != 0 || s.channels != 0 ||
+        range != CGChatBubbleFrame::kEngineRange || s.extra_duration_ms != 0;
+    static_cast<void>(hookkit::HookTransaction::reinstallIf(chatBubbleShow_site{}, show_site));
+    if (!s.late) { late_bubbles.clear(); }
+    static_cast<void>(hookkit::HookTransaction::reinstallIf(chatBubbleSpeaker_site{}, s.late));
+    static_cast<void>(hookkit::HookTransaction::reinstallIf(nameBubbleGate_site{}, show_site));
+    static_cast<void>(
+        hookkit::HookTransaction::reinstallIf(CGChatBubbleFrame::render_hook{}, s.placement != 0.0f || s.with_plates));
+}
+
 int luaFlashWindow(LuaState*) {
     if (HWND hwnd = os::getGameWindow()) { FlashWindow(hwnd, FALSE); }
     return 0;
@@ -608,29 +842,117 @@ void onLeaveWorld() {
     misc_interaction::interact.reset();
     misc_capture_frame::frame_capture.pending = {};
     misc_capture_frame::updateCaptureHooks();
+    late_bubbles.clear();
 }
 
 void onUpdate() {
-    misc_interaction::interact.updateCandidate();
-    misc_interaction::interact.processRequest();
+    misc_interaction::interact.update();
+    late_bubbles.showAll();
 }
 }  // namespace
 
 void misc::initialize(hookkit::HookTransaction& tx) {
     auto& cvars = *extensions::console::kCvarRegistry;
 
-    cvars.add<int>({.name = "interactionAngle", .init = 60, .min{15}, .max{160}});
-    cvars.add<int>({.name = "interactionMode", .init = 1, .min{0}, .max{1}});
-    cvars.add<int>(
-        {.name = "interactionHighlight", .init = 1, .min{0}, .max{1}, .on_change = applyInteractionHighlight});
+    cvars.add<int>({
+        .name = "interactionAngle",
+        .init = 60,
+        .min{15},
+        .max{160},
+        .on_change = [](int degrees) { misc_interaction::config.setAngle(degrees); }
+    });
+    cvars.add<int>({
+        .name = "interactionMode",
+        .init = 1,
+        .min{0},
+        .max{1},
+        .on_change = [](int mode) { misc_interaction::config.cone = mode == 1; }
+    });
+    cvars.add<int>({
+        .name = "interactionHighlight",
+        .init = 1,
+        .min{0},
+        .max{1},
+        .on_change = applyInteractionHighlight
+    });
+    cvars.add<int>({
+        .name = "interactionMask",
+        .init = static_cast<int>(misc_interaction::kInteractMaskAll),
+        .min{0},
+        .max{static_cast<int>(misc_interaction::kInteractMaskAll)},
+        .on_change = [](int mask) {
+            misc_interaction::config.mask = static_cast<uint32_t>(mask);
+            misc_interaction::interact.rescanSoon();
+        }
+    });
     cvars.add<int>({.name = "portraitResolution", .init = 64, .min{64}, .max{2048}, .on_change = applyPortraitRes});
     cvars.add<int>({.name = "objectHighlightMode", .init = 0, .min{0}, .max{2}, .on_change = applyObjHlMode});
     cvars.add<int>({.name = "chatLogSessionKey", .init = 1, .min{0}, .max{1}, .on_change = applyChatLogStamp});
     cvars.add<int>({.name = "combatLogSessionKey", .init = 1, .min{0}, .max{1}, .on_change = applyCombatLogStamp});
-    cvars.add<float>(
-        {.name = "tabTargetDistance", .init = 41.0f, .min{41.0f}, .max{200.0f}, .on_change = applyTabTargetDistance});
+    cvars.add<float>({
+        .name = "tabTargetDistance",
+        .init = 41.0f,
+        .min{41.0f},
+        .max{200.0f},
+        .on_change = applyTabTargetDistance
+    });
     cvars.add<int>({.name = "projectedTextureMode", .init = 1, .min{0}, .max{1}, .on_change = applyProjectedMode});
     cvars.add<int>({.name = "groundTargetClamp", .init = 1, .min{0}, .max{1}, .on_change = applyGroundTargetClamp});
+    cvars.add<int>({.name = "chatBubblesNameplates", .init = 0, .min{0}, .max{1}, .on_change = applyChatBubbles});
+    cvars.add<int>({.name = "chatBubblesSelf", .init = 1, .min{0}, .max{1}, .on_change = applyChatBubbles});
+    cvars.add<int>({.name = "chatBubblesLate", .init = 0, .min{0}, .max{1}, .on_change = applyChatBubbles});
+    cvars.add<int>({
+        .name = "chatBubblesDisplayMode",
+        .init = 0,
+        .min{0},
+        .max{eBubblesModeMax},
+        .on_change = applyChatBubbles
+    });
+    cvars.add<int>({
+        .name = "chatBubblesChannels",
+        .init = 0,
+        .min{0},
+        .max{chat::kBubblesChannelsMax},
+        .on_change = applyChatBubbles
+    });
+    cvars.add<float>({
+        .name = "chatBubblesDistance",
+        .init = CGChatBubbleFrame::kEngineRange,
+        .min{5.0f},
+        .max{200.0f},
+        .on_change = applyChatBubbles
+    });
+    cvars.add<float>({
+        .name = "chatBubblesPlacement",
+        .init = 0.0f,
+        .min{-1.0f},
+        .max{2.0f},
+        .fmt = "%.2f",
+        .on_change = applyChatBubbles
+    });
+    cvars.add<float>({
+        .name = "chatBubblesPlacementNameplate",
+        .init = 15.0f,
+        .min{-20.0f},
+        .max{150.0f},
+        .on_change = applyChatBubbles
+    });
+    cvars.add<float>({
+        .name = "chatBubblesExtraDuration",
+        .init = 0.0f,
+        .min{0.0f},
+        .max{10.0f},
+        .fmt = "%.1f",
+        .on_change = applyChatBubbles
+    });
+    cvars.add<float>({
+        .name = "chatBubblesWidthScale",
+        .init = 1.0f,
+        .min{0.5f},
+        .max{3.0f},
+        .fmt = "%.2f",
+        .on_change = applyChatBubbles
+    });
 
     extensions::console::kLuaLibRegistry->add(luaOpenMisc);
 
@@ -638,6 +960,8 @@ void misc::initialize(hookkit::HookTransaction& tx) {
     extensions::framescript::kOnLeave->add(onLeaveWorld);
     extensions::framescript::kOnUpdate->add(onUpdate);
 
+    tx.forceWrite<const float*>(CGChatBubbleFrame::kUpdateRangeSqRefAddr, &CGChatBubbleFrame::engine_range_sq);
+    tx.forceWrite<const float*>(CGChatBubbleFrame::kInitializeMaxWidthRefAddr, &CGChatBubbleFrame::max_width);
     tx.attach(framescript::secureCmdOptionsParse_hook{}, CGWorldFrame::onLayerTrackTerrain_hook{},
         CSpell_C::cancelPendingAoeTargeting_hook{}, portraitInitialize_site{}, portraitRender_site{});
 }

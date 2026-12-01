@@ -33,15 +33,12 @@ inline constexpr auto kVertexShaderHlsl = R"(
             OUT.info = float4(0, 1.0f, 0, 1.0f);
         } else {
             float isCore = 1.0f;
-            float z = IN.pos.z;
-
-            if (control.x < 0.5f) { // !is3d
-                isCore = (z < 0.0f) ? 0.0f : 1.0f;
-                z = abs(IN.pos.z);
-            }
-
             float4 pos = IN.pos;
-            pos.z = z;
+
+            if (control.y != 0.0f) { // only outlined text
+                isCore = (pos.z < 0.0f) ? 0.0f : 1.0f;
+                pos.z = abs(pos.z);
+            }
             OUT.hpos = project(pos, stereo);
 
             // encoded sign bits safely before decoding

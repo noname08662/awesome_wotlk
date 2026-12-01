@@ -78,6 +78,9 @@ public:
 
     HOOKKIT_HOOK(onFocusLost, 0x0098E980, hookkit::Conv::eThiscall, CGNamePlateFrame*, CGNamePlateFrame*);
     HOOKKIT_HOOK(onFocusGained, 0x0098E910, hookkit::Conv::eThiscall, CGNamePlateFrame*, CGNamePlateFrame*);
+    // min, max, value (seconds), spell (0 hides the bar), channeling, not interruptible
+    HOOKKIT_HOOK(setCastBarValues, 0x0098F040, hookkit::Conv::eThiscall, void, CGNamePlateFrame*, float, float, float,
+        int, bool, bool);
 
     HOOKKIT_HOOK_HANDLE(wipeCDA, 0x009DE370, hookkit::Conv::eCdecl, int);
     HOOKKIT_HOOK_HANDLE(wipeActive, 0x00727130, hookkit::Conv::eCdecl, CGNamePlateFrame*);
@@ -86,5 +89,28 @@ public:
         if (this->is_shown_ == 0) { return nullptr; }
         auto* unit = object_mgr::get<CGUnit_C>(this->owner_guid_, eTypemaskUnit);
         return unit != nullptr && unit->nameplate_ == this ? unit : nullptr;
+    }
+
+    // engine's without its target gate
+    void updateCastBar(CGUnit_C* unit, uint32_t time) {
+        // uint32 ms differences times 0.001f, rounded at double width first like the engine's x87 multiply
+        const auto seconds = [](uint32_t ms) {
+            return static_cast<float>(static_cast<double>(ms) * static_cast<double>(0.001f));
+        };
+        if (const uint32_t spell = unit->channel_spell_id_; spell != 0) {
+            const uint32_t end = unit->channel_end_time_;
+            const bool not_interruptible = unit->isCastNotInterruptible();
+            this->setCastBarValues(0.0f, seconds(end - unit->channel_start_time_), seconds(end - time),
+                static_cast<int>(spell), true, not_interruptible);
+            return;
+        }
+        if (const uint32_t spell = unit->cast_spell_id_; spell != 0) {
+            const uint32_t start = unit->cast_start_time_;
+            const bool not_interruptible = unit->isCastNotInterruptible();
+            this->setCastBarValues(0.0f, seconds(unit->cast_end_time_ - start), seconds(time - start),
+                static_cast<int>(spell), false, not_interruptible);
+            return;
+        }
+        unit->stopNamePlateSpellbar();
     }
 };

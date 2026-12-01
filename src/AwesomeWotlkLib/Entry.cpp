@@ -33,7 +33,7 @@ int luaDebugBreak(LuaState*) {
 #endif
 
 int luaOpenAwesomeWotlk(LuaState* l) {
-    lua::pushNumber(l, 39);
+    lua::pushNumber(l, 40);
     lua::setGlobal(l, "AwesomeWotlk");
 
 #ifdef _DEBUG

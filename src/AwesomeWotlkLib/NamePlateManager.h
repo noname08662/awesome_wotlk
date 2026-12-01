@@ -138,8 +138,8 @@ public:
         for (const Entry* e : entries_) {  // still in the last draw order, topmost first
             const bool is_target = target_guid != 0 && e->ptr->owner_guid_ == target_guid;
             if (e->ptr != focus && !(is_target && isUnderCursor(e, pos))) { continue; }
-            const bool pins = (FreezeTarget || !is_target) &&
-                freezesAffiliation(Affiliation, e->hasState(Entry::State::eIsFriendly));
+            const bool pins =
+                (FreezeTarget || !is_target) && freezesAffiliation(Affiliation, e->hasState(Entry::State::eIsFriendly));
             hover_ = reinterpret_cast<uintptr_t>(e->ptr) | (pins ? kHoverPinned : 0);
             return;
         }

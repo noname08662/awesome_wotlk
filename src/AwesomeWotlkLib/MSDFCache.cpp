@@ -26,8 +26,7 @@ std::string sanitizeName(std::string_view name) {
     std::string out;
     out.reserve(name.size());
     for (const char c : name) {
-        if (std::string_view("/:*?\"<>|\\").find(c) != std::string_view::npos ||
-            std::iscntrl(static_cast<unsigned char>(c)) != 0) {
+        if (std::string_view("/:*?\"<>|\\").contains(c) || std::iscntrl(static_cast<unsigned char>(c)) != 0) {
             out.push_back('_');
         } else {
             out.push_back(c);

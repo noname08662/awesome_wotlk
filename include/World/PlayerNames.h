@@ -38,6 +38,7 @@ struct PLAYERNAMEDESC {
     enum State {
         eNeedsRegen = 0x1,
         eNeedsColorUpdate = 0x2,
+        eShowing = 0x8,
     };
 
     TSLink<PLAYERNAMEDESC> link;

@@ -19,16 +19,20 @@ public:
         eIsStrafing = 0x20000,
         eIsTurning = 0x40000,
         eIsPitching = 0x80000,
-        eCamera200000 = 0x200000,
-        eCamera400000 = 0x400000,
-        eCamera800000 = 0x800000,
-        eCamera1000000 = 0x1000000,
+        eTrackingMove = 0x200000,
+        eTrackingPitch = 0x400000,
+        eTracking800000 = 0x800000,
+        eTrackingTurn = 0x1000000,
         eMouseLook = 0x2000000,
         eMouseSteer = 0x4000000,
     };
 
+    static constexpr uint32_t kTrackingFlags = eTrackingMove | eTrackingPitch | eTracking800000 | eTrackingTurn;
+    static constexpr uint32_t kPlayerLookFlags = eTurnOrAction | eMouseLook;
+    static constexpr uint32_t kCameraLookFlags = eCameraOrSelect | eMouseSteer;
+
     enum MouseMode {
-        eMouseModeCursor = 0x1,  // the cursor is live; world hit tests bail without it
+        eMouseModeCursor = 0x1,
         eMouseMode2 = 0x2,
         eMouseMode4 = 0x4,
         eMouseMode6 = 0x6,
@@ -90,6 +94,15 @@ public:
     HOOKKIT_HOOK_HANDLE(get, 0x005F95D0, hookkit::Conv::eCdecl, CGInputControl*);
     // event
     HOOKKIT_HOOK(handleMouseMoveRelative, 0x005FBA60, hookkit::Conv::eThiscall, void, CGInputControl*, void*);
+    // bits, time; nonzero when a bit was clear
+    HOOKKIT_HOOK(setControlBit, 0x005FA170, hookkit::Conv::eThiscall, int32_t, CGInputControl*, uint32_t, uint32_t);
+    // bits, time, keep smoothing
+    HOOKKIT_HOOK(
+        unsetControlBit, 0x005FA450, hookkit::Conv::eThiscall, int32_t, CGInputControl*, uint32_t, uint32_t, int32_t);
+    // time, allowed (0 stops the mover)
+    HOOKKIT_HOOK(updatePlayer, 0x005FBBC0, hookkit::Conv::eThiscall, void, CGInputControl*, uint32_t, int32_t);
+    // clears eIsMoving | eAutoRun
+    HOOKKIT_HOOK(updateMoveStopped, 0x005F95F0, hookkit::Conv::eThiscall, void, CGInputControl*);
 };
 
 static_assert(sizeof(CGInputControl) == 0x70);

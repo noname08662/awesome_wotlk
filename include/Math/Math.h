@@ -49,6 +49,8 @@ inline Vec2f aspectNormal() {
 
 inline Vec2f ndcToDdc(Vec2f ndc) { return ndc * aspectNormal(); }
 
+inline float ddcPerUiUnit() { return aspectNormal().x / (*reinterpret_cast<const float*>(0x00AC0CBC) * 1024.0f); }
+
 inline Vec2f ddcToNdc(Vec2f ddc) {
     const Vec2f aspect = aspectNormal();
     return {ddc.x / aspect.x, ddc.y / aspect.y};

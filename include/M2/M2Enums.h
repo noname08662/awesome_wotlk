@@ -1,5 +1,13 @@
 #pragma once
 
+#include <cstdint>
+
+enum M2AttachmentId : uint32_t {
+    eAttachHelm = 11,
+    eAttachBreath = 17,
+    eAttachHeadTop = 55,  // retail's, no stock 3.3.5a model has it
+};
+
 enum M2ReplaceableTextureId {
     eSkin = 0x1,
     eObjectSkin = 0x2,
