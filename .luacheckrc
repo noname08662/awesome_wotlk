@@ -14,6 +14,7 @@ exclude_files = {
 	"./.lua",
 	"./.luarocks",
 	"**/Libraries",
+	"./addons/DynamicCam",
 }
 
 ignore = {
