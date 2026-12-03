@@ -55,6 +55,7 @@ public:
             case eGameobjectTypeChair:
             case eGameobjectTypeSpellFocus:
             case eGameobjectTypeText:
+            case eGameobjectTypeCamera:
             case eGameobjectTypeGoober:
             case eGameobjectTypeFishingnode:
             case eGameobjectTypeSummoningRitual:

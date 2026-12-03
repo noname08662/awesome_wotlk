@@ -4,9 +4,9 @@
 
 #include <cstdint>
 
-class CGUnit_C;
+class CGObject_C;
 
 class CGSpellBook {
 public:
-    HOOKKIT_HOOK_HANDLE(getSkinningSpell, 0x0053BCE0, hookkit::Conv::eCdecl, uint32_t, CGUnit_C*);
+    HOOKKIT_HOOK_HANDLE(getSkinningSpell, 0x0053BCE0, hookkit::Conv::eCdecl, uint32_t, CGObject_C*);
 };

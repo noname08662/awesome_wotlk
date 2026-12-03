@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <iterator>
 
 #include "BaseTypes.h"
 #include "Constants.h"
@@ -27,6 +28,7 @@
 #include "Widget/CSimpleCamera.h"
 
 class CDataStore;
+class CGCorpse_C;
 class CGWorldFrame;
 class CGChatBubbleFrame;
 class CGNamePlateFrame;
@@ -174,7 +176,8 @@ public:
     int8_t spell_flag_;
     char _pad[3];
     uint32_t spell_row_id_;
-    uint32_t _unk_A64[2];
+    uint32_t cast_school_immunities_;
+    uint32_t cast_mechanic_immunities_;
     uint32_t cast_spell_id_;
     guid_t cast_target_guid_;
     uint32_t cast_start_time_;
@@ -221,6 +224,7 @@ public:
     HOOKKIT_HOOK(getCreatureRank, 0x00718A00, hookkit::Conv::eThiscall, CreatureRank, CGUnit_C*);
     HOOKKIT_HOOK(getUnitReaction, 0x007251C0, hookkit::Conv::eThiscall, UnitReaction, CGUnit_C*, CGUnit_C*);
     HOOKKIT_HOOK(canAssist, 0x007293D0, hookkit::Conv::eThiscall, bool, CGUnit_C*, CGUnit_C*, char);
+    HOOKKIT_HOOK(canAssistCorpse, 0x0071F890, hookkit::Conv::eThiscall, bool, CGUnit_C*, const CGCorpse_C*);
     HOOKKIT_HOOK(canAttack, 0x00729A70, hookkit::Conv::eThiscall, bool, CGUnit_C*, CGUnit_C*);
     HOOKKIT_HOOK(canBeSpellClickedByLocalPlayer, 0x00723050, hookkit::Conv::eThiscall, bool, CGUnit_C*, CGUnit_C*);
     // canAttack without its mount and possession gates
@@ -312,6 +316,29 @@ public:
             CGSpellBook::getSkinningSpell{}(const_cast<CGUnit_C*>(this)) != 0;
     }
 
+    bool skinningSkillMet() const {
+        SpellRec spell;
+        if (!SpellRec::getRecord(CGSpellBook::getSkinningSpell{}(const_cast<CGUnit_C*>(this)), &spell)) {
+            return false;
+        }
+        int32_t min_points = 0;
+        for (uint32_t i = 0; i < std::size(spell.effect); ++i) {
+            if (spell.effect[i] == SpellRec::eEffectSkinning) {
+                int32_t max_points = 0;
+                SpellRec::getMinMaxPoints{}(&spell, i, &min_points, &max_points, 0, 0, 0, 0);
+                break;
+            }
+        }
+        const auto level = getValue<int32_t>(eUnitFieldLevel);
+        const int32_t required = level <= 10 ? 1 : level < 20 ? (level * 5 - 50) * 2 : level * 5;
+        return min_points >= required;
+    }
+
+    bool canRemoveInsignia(CGUnit_C* player) {
+        return getValue<int32_t>(eUnitFieldHealth) <= 0 &&
+            (getValue<uint32_t>(eUnitDynamicFlags) & eUnitDynflagDead) == 0 && canSkin() && !player->canAssist(this, 0);
+    }
+
     bool nameChainPlaced() const {
         if (world_model_ == nullptr) { return false; }
         const CM2Model* root = world_model_->chainRoot();
@@ -401,6 +428,12 @@ public:
         return this->isCastNotInterruptible() != before;
     }
 
+	void dropPlayerCastImmunities() {
+		if (this->type_id_ != eTypeidPlayer || this->getGuid() == object_mgr::getPlayerGuid()) { return; }
+		this->cast_school_immunities_ = 0;
+		this->cast_mechanic_immunities_ = 0;
+	}
+
     float distanceToSq(CGUnit_C* other) {
         Vec3f this_pos{};
         Vec3f other_pos{};
@@ -454,4 +487,6 @@ public:
     }
 };
 
+static_assert(offsetof(CGUnit_C, cast_school_immunities_) == 0xA64);
+static_assert(offsetof(CGUnit_C, cast_mechanic_immunities_) == 0xA68);
 static_assert(offsetof(CGUnit_C, smooth_facing_) == 0xAA0);

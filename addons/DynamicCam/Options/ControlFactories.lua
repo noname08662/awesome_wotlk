@@ -31,18 +31,13 @@ if revertAtlas then
   Options.resetButtonImageCoords = {revertAtlas.leftTexCoord, revertAtlas.rightTexCoord, revertAtlas.topTexCoord, revertAtlas.bottomTexCoord}
 end
 
--- 3.3.5a port: under ElvUI's skin our own glyph, cropped the way ElvUI crops icons. Functions, because AceConfigDialog
--- resolves them when it draws, and ElvUI may finish loading after these option tables are built.
-local folderName, Addon = ...
-local undoImage = "Interface\\PaperDollInfoFrame\\UI-GearManager-Undo"
-local elvuiResetImage = "Interface\\AddOns\\" .. folderName .. "\\Ui\\Textures\\ElvUIReset"
+-- 3.3.5a port
+local _, Addon = ...
+Options.resetButtonImage = "Interface\\PaperDollInfoFrame\\UI-GearManager-Undo"
 local wholeCoords = {0, 1, 0, 1}
-Options.resetButtonImage = function()
-  return Addon.ElvUISkinReady() and elvuiResetImage or undoImage
-end
+local elvuiCoords = {5/64, 59/64, 8/64, 60/64}
 Options.resetButtonImageCoords = function()
-  local E = Addon.ElvUISkinReady()
-  return E and E.TexCoords or wholeCoords
+  return Addon.ElvUISkinReady() and elvuiCoords or wholeCoords
 end
 
 

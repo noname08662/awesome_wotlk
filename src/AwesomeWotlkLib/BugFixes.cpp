@@ -267,23 +267,27 @@ namespace {
 // the engine never clears the not-interruptible bit, so the units it skips kept the bit of their last cast seen as
 // target, focus or arena opponent. Before the original, so its own cast bar refresh sees the new bit
 HOOKKIT_BIND(CGUnit_C::setUICastingSpell_hook, [](CGUnit_C* self, int spell_id, const guid_t* target, int cast_time) {
+    self->dropPlayerCastImmunities();
     self->processSkippedCastBit(spell_id);
     self->setUICastingSpell(spell_id, target, cast_time);
 });
 
 HOOKKIT_BIND(CGUnit_C::setUIChannelSpell_hook, [](CGUnit_C* self, int spell_id, int duration) {
+    self->dropPlayerCastImmunities();
     self->processSkippedCastBit(spell_id);
     self->setUIChannelSpell(spell_id, duration);
 });
 
 HOOKKIT_BIND(CGUnit_C::setUICastingDirect_hook,
     [](CGUnit_C* self, int spell_id, const guid_t* target, uint32_t start_time, uint32_t end_time) {
+        self->dropPlayerCastImmunities();
         self->processSkippedCastBit(spell_id);
         self->setUICastingDirect(spell_id, target, start_time, end_time);
     });
 
 HOOKKIT_BIND(
     CGUnit_C::setUIChannelDirect_hook, [](CGUnit_C* self, int spell_id, uint32_t start_time, uint32_t end_time) {
+        self->dropPlayerCastImmunities();
         self->processSkippedCastBit(spell_id);
         self->setUIChannelDirect(spell_id, start_time, end_time);
     });

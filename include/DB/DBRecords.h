@@ -1,5 +1,7 @@
 #pragma once
 
+#include <hookkit/hookkit.h>
+
 #include <algorithm>
 #include <cstdint>
 #include <iterator>
@@ -185,12 +187,18 @@ struct SpellRec {
         eEffectTeleportUnits = 5,
         eEffectOpenLock = 33,
         eEffectTriggerSpell = 64,
+        eEffectSkinning = 95,
+        eEffectSkinPlayerCorpse = 116,
     };
 
     using HasShapeshiftFlagT = bool (*)(SpellRec*);
     inline static auto has_shapeshift_flag_fn = reinterpret_cast<HasShapeshiftFlagT>(0x00800950);
 
     bool hasShapeshiftFlag() { return has_shapeshift_flag_fn(this); }
+
+    // spell, effect index, min out, max out, spell level (0 = the caster's), is pet, is unit, no modifiers
+    HOOKKIT_HOOK_HANDLE(getMinMaxPoints, 0x008016C0, hookkit::Conv::eCdecl, void, const SpellRec*, uint32_t, int32_t*,
+        int32_t*, int32_t, int32_t, int32_t, int32_t);
 
     bool hasEffect(Effect type) const { return std::ranges::find(effect, type) != std::end(effect); }
 

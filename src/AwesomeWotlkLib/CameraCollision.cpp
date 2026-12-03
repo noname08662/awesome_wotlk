@@ -109,7 +109,7 @@ HOOKKIT_NAMED_BIND_RAW(collideCameraWithWorld_call, 0x006074D5, 0x006074DA) {
             using camera_action_cam::OverShoulder;
             const Settings& s = *kSettings;
             camera_action_cam::CameraState& state = kStates->of(camera);
-            CGUnit_C* unit = target->asUnit();
+            CGUnit_C* unit = target->as<CGUnit_C, eTypemaskUnit>();
             const float dt = frame_time::tick_time_sec;
             state.pitch = facing_pitch - camera->target_offset_;
             state.shoulder_shift.reset();

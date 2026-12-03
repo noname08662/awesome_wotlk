@@ -164,6 +164,15 @@ enum GameobjectDynFlags : uint16_t {
     eGameobjectDynflagSparkle = 0x8,
 };
 
+enum CorpseFlags : uint32_t {
+    eCorpseFlagBones = 0x1,
+    eCorpseFlagLootable = 0x20,
+};
+
+enum CorpseDynFlags : uint32_t {
+    eCorpseDynflagLootable = 0x1,
+};
+
 enum QuestGiverStatus : uint32_t {
     eQuestGiverStatusNone = 0,
     eQuestGiverStatusUnavailable = 1,

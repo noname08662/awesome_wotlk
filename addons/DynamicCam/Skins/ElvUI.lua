@@ -3,7 +3,7 @@ setfenv(1, select(2, ...).env) -- 3.3.5a port: private environment, see Compat.l
 -- DynamicCam on 3.3.5a: ElvUI's skin on DynamicCam's options.
 -------------------------------------------------------------------------------
 
-local folderName, Addon = ...
+local _, Addon = ...
 local globals = Addon.globals
 
 local AceGUI = LibStub("AceGUI-3.0")
@@ -85,7 +85,7 @@ local function Ready()
   local S, E = GetSkins()
   if S and AceSkinOn(E) then return E, S end
 end
-Addon.ElvUISkinReady = Ready -- Options/ControlFactories.lua: reset button image
+Addon.ElvUISkinReady = Ready -- Options/ControlFactories.lua: reset button image coords
 
 local done = setmetatable({}, {__mode = "k"})
 local pending = setmetatable({}, {__mode = "k"})
@@ -229,7 +229,12 @@ function OwnWidget.Icon(widget, _, S)
   frame:HookScript("OnLeave", S.SetOriginalBackdrop)
 end
 
-function OwnWidget.DynamicCam_ZoomBasedControl(widget, E, S)
+local function GearCell(column, row)
+  local x, y = column * 56, row * 56
+  return {(x + 15) / 256, (x + 42) / 256, (y + 9) / 128, (y + 36) / 128}
+end
+
+function OwnWidget.DynamicCam_ZoomBasedControl(widget, _, S)
   local checkbox, editBtn = widget.checkbox, widget.editBtn
   S:HandleCheckBox(checkbox, true)
 
@@ -251,35 +256,23 @@ function OwnWidget.DynamicCam_ZoomBasedControl(widget, E, S)
   OnBackdrop(checkbox, checkbox:GetCheckedTexture(), checkbox:GetDisabledCheckedTexture(),
              checkbox:GetDisabledTexture())
 
-  for _, key in ipairs({"noHighlightNormalCoords", "noHighlightPressedCoords", "highlightNormalCoords",
-                        "highlightPressedCoords", "disabledCoords"}) do
-    widget[key] = E.TexCoords
-  end
+  widget.noHighlightNormalCoords = GearCell(1, 0)
+  widget.noHighlightPressedCoords = GearCell(1, 1)
+  widget.highlightNormalCoords = GearCell(0, 1)
+  widget.highlightPressedCoords = GearCell(2, 0)
+  widget.disabledCoords = GearCell(0, 0)
 
-  for _, texture in ipairs({widget.editIcon, widget.editPushed, widget.editDisabled}) do
-    texture:SetTexture("Interface\\AddOns\\" .. folderName .. "\\Ui\\Textures\\ElvUIGear.tga")
-    texture:SetTexCoord(unpack(E.TexCoords))
-  end
+  widget.editPushed:SetTexCoord(unpack(widget.noHighlightPressedCoords))
+  widget.editDisabled:SetTexCoord(unpack(widget.disabledCoords))
+  widget.UpdateButtonTextures()
   widget.editHighlight:SetTexture(nil)
-  Tint(GREY, widget.editDisabled)
 
   OnBackdrop(editBtn, widget.editIcon, widget.editPushed, widget.editDisabled)
-  for _, texture in ipairs({widget.editIcon, widget.editPushed, widget.editHighlight, widget.editDisabled}) do
-    texture:ClearAllPoints()
-    texture:SetAllPoints(editBtn.backdrop)
+  for _, texture in ipairs({widget.editIcon, widget.editPushed, widget.editDisabled}) do
+    texture:SetInside(editBtn.backdrop)
   end
-
-  local lit = false
-  local function Color()
-    Tint((lit or widget.isEditorOpen) and E.media.rgbvaluecolor or WHITE, widget.editIcon, widget.editPushed)
-  end
-  hooksecurefunc(widget.editIcon, "SetTexCoord", Color)
-  editBtn:HookScript("OnEnter", function() lit = true Color() end)
-  editBtn:HookScript("OnLeave", function() lit = false Color() end)
-  editBtn:HookScript("OnHide", function() lit = false Color() end)
   editBtn:HookScript("OnEnter", S.SetModifiedBackdrop)
   editBtn:HookScript("OnLeave", S.SetOriginalBackdrop)
-  Color()
 
   checkbox:GetScript("OnClick")(checkbox)
   hooksecurefunc(checkbox, "SetAlpha", function(self)

@@ -40,7 +40,7 @@ std::optional<float> headMovementRadius(const CGCamera* camera, CGUnit_C* unit) 
 }
 
 bool followHead(CGCamera* camera, CGObject_C* target, camera_action_cam::HeadMovement& head, float pivot_lag) {
-    CGUnit_C* unit = target->asUnit();
+    CGUnit_C* unit = target->as<CGUnit_C, eTypemaskUnit>();
     if (unit == nullptr || target->getGuid() != object_mgr::getPlayerGuid() || !headMovementRadius(camera, unit)) {
         return false;
     }
@@ -91,7 +91,7 @@ void updatePivotLag(CGCamera* camera, CGObject_C* target, bool head_active, came
     const bool telescope = camera->isTelescope();
     const bool barber = barber_shop::enabled != 0;
     bool allows = true;
-    CGUnit_C* unit = target->asUnit();
+    CGUnit_C* unit = target->as<CGUnit_C, eTypemaskUnit>();
     if (unit != nullptr && !keep_centered && reduce_movement && z_smooth != 0 && !telescope && !barber) {
         const CUnitMovement* movement = unit->movement_ptr_;
         const uint32_t flags = movement->move_flags_;
@@ -132,7 +132,7 @@ HOOKKIT_BIND(CGCamera::finishLoadingTarget_hook, [](CGCamera* self, CGObject_C* 
     camera_action_cam::CameraState& state = kStates->of(self);
     state.head_movement.reset(s.head_dead_zone);
     if (barber_shop::enabled == 0) {
-        CGUnit_C* unit = target->asUnit();
+        CGUnit_C* unit = target->as<CGUnit_C, eTypemaskUnit>();
         state.dynamic_pitch.updateFovPadTarget(unit != nullptr && unit->getCanFly() != 0, s.fov_pad, s.fov_pad_flying);
     }
     return loaded;

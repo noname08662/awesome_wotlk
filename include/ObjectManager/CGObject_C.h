@@ -30,13 +30,19 @@ public:
         return reinterpret_cast<T*>(entry_);
     }
 
-    template <typename T>
+    template <typename T, TypeMask type_mask = static_cast<TypeMask>(0)>
     T* as() {
+        if constexpr (type_mask != 0) {
+            if ((entry_->type & type_mask) == 0) { return nullptr; }
+        }
         return reinterpret_cast<T*>(this);
     }
 
-    template <typename T>
+    template <typename T, TypeMask type_mask = static_cast<TypeMask>(0)>
     const T* as() const {
+        if constexpr (type_mask != 0) {
+            if ((entry_->type & type_mask) == 0) { return nullptr; }
+        }
         return reinterpret_cast<const T*>(this);
     }
 
@@ -163,9 +169,6 @@ public:
     void* obj_ptr_;
 
     guid_t getGuid() const { return getValue<guid_t>(eObjectFieldGuid); }
-
-    // null unless the object is a unit
-    CGUnit_C* asUnit() { return (entry_->type & eTypemaskUnit) != 0 ? reinterpret_cast<CGUnit_C*>(this) : nullptr; }
 
     bool hasQuestForPlayer() const {
         return quest_giver_status_ >= eQuestGiverStatusLowLevelAvailable &&

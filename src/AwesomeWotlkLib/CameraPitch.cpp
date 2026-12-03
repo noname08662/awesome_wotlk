@@ -34,7 +34,7 @@ HOOKKIT_NAMED_BIND_RAW(dynamicPitch_site, 0x0060765F, 0x00607665) {
             const bool enabled = s.isDynamicPitchEnabled(camera);
             if (dynamic_pitch.idle(enabled)) { return; }
 
-            CGUnit_C* unit = target->asUnit();
+            CGUnit_C* unit = target->as<CGUnit_C, eTypemaskUnit>();
             Vec3f forward;
             camera->getForwardVector(&forward);
             const DynamicPitch::OffsetInput in{

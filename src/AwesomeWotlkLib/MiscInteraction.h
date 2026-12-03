@@ -16,17 +16,21 @@
 #include "include/Lib/Storm.h"
 #include "include/M2/CM2Model.h"
 #include "include/Math/Primitives.h"
+#include "include/ObjectManager/CGCorpse_C.h"
 #include "include/ObjectManager/CGGameObject_C.h"
 #include "include/ObjectManager/CGPlayer_C.h"
 #include "include/ObjectManager/DescriptorsEnums.h"
 #include "include/ObjectManager/ObjectManager.h"
 #include "include/ObjectManager/ObjectManagerEnums.h"
+#include "include/Spell/CSpell_C.h"
 
 namespace misc_interaction {
 inline constexpr DWORD kCandidateScanIntervalMs = 100;
 inline constexpr float kScanRangeSq = 400.0f;  // 20 yards
+inline constexpr float kCorpseLootRangeSq = 25.0f;
 
-inline constexpr auto kInteractTypemask = static_cast<TypeMask>(eTypemaskGameobject | eTypemaskUnit);
+inline constexpr auto kInteractTypemask =
+    static_cast<TypeMask>(eTypemaskGameobject | eTypemaskUnit | eTypemaskCorpse);
 
 // explicit /interact [@unit] ignores the mask
 enum InteractKind : uint32_t {
@@ -43,14 +47,15 @@ enum InteractKind : uint32_t {
     eInteractChest = 1u << 10,
     eInteractHerb = 1u << 11,
     eInteractOre = 1u << 12,
-    eInteractLocked = 1u << 13,        // modifier, see above
+    eInteractLocked = 1u << 13,        // modifier: chests, nodes and corpses the player can't open or skin yet count
     eInteractQuestObject = 1u << 14,   // objects sparkling for one of the player's quests
     eInteractBobber = 1u << 15,        // the player's own fishing bobber
     eInteractPortal = 1u << 16,        // objects whose spell teleports
     eInteractSpellObject = 1u << 17,   // feasts, soulwells, refreshment tables, summoning portals, meeting stones
     eInteractChair = 1u << 18,         // chairs, benches, barber chairs
-    eInteractBattleground = 1u << 19,  // flags anywhere; inside a battleground every object without a kind above
-    eInteractObject = 1u << 20,        // doors, levers, plaques and every other usable object
+    // flags and enemy players' insignia and bones anywhere; inside a battleground every object without a kind above
+    eInteractBattleground = 1u << 19,
+    eInteractObject = 1u << 20,        // doors, levers, plaques, cinematic cameras and every other usable object
 };
 
 inline constexpr uint32_t kInteractMaskAll = (eInteractObject << 1) - 1;
@@ -196,7 +201,7 @@ struct InteractState {
         }
     }
 
-    static InteractTarget classify(CGObject_C* object, bool in_battleground);
+    static InteractTarget classify(CGObject_C* object, CGPlayer_C* player, bool in_battleground);
     static bool isValidTarget(CGObject_C* object, CGPlayer_C* player, float distance_sq, bool is_loot);
 
     static void dimHighlight(CGObject_C* object) {
@@ -262,7 +267,7 @@ inline bool InteractState::scan() {
         auto distance_sq = static_cast<float>(object->getDistanceToPosSq(&pos_player));
         if (distance_sq == 0.0f || distance_sq > kScanRangeSq) { return true; }
 
-        const InteractTarget target = classify(object, in_battleground);
+        const InteractTarget target = classify(object, player, in_battleground);
         if ((target.kinds & mask) == 0) { return true; }
 
         const bool is_loot = target.is_loot;
@@ -332,8 +337,16 @@ inline uint32_t npcKinds(CGUnit_C* unit) {
     return kinds != 0 ? kinds : eInteractTalk;
 }
 
-inline InteractTarget InteractState::classify(CGObject_C* object, bool in_battleground) {
-    if (object->type_id_ == eTypeidPlayer) { return {.kinds = npcKinds(object->as<CGUnit_C>())}; }  // mounts
+inline InteractTarget InteractState::classify(CGObject_C* object, CGPlayer_C* player, bool in_battleground) {
+    if (object->type_id_ == eTypeidPlayer) {
+        auto* unit = object->as<CGUnit_C>();
+        if (unit->canRemoveInsignia(player)) { return {.kinds = eInteractBattleground, .is_loot = true}; }
+        return {.kinds = npcKinds(unit)};  // mounts
+    }
+    if (object->type_id_ == eTypeidCorpse) {
+        if (object->as<CGCorpse_C>()->canInteract(player)) { return {.kinds = eInteractBattleground, .is_loot = true}; }
+        return {};
+    }
     if (object->type_id_ == eTypeidUnit) {
         auto* unit = object->as<CGUnit_C>();
         // a corpse with loot opens its loot even when it can be skinned too
@@ -390,11 +403,23 @@ inline bool InteractState::isValidTarget(CGObject_C* object, CGPlayer_C* player,
         return go->descriptors_->subtype != eGameobjectTypeChest || (config.mask & eInteractLocked) != 0 ||
             !go->lockedForPlayer();
     }
+    if (object->type_id_ == eTypeidCorpse) {
+        auto* corpse = object->as<CGCorpse_C>();
+        if (!corpse->canBeLooted()) { return distance_sq <= player->skinRangeSq(corpse, nullptr); }
+        return distance_sq <= kCorpseLootRangeSq &&
+            (player->canLoot(corpse) || player->loot_target_ == corpse->getGuid());
+    }
     if (object->type_id_ != eTypeidUnit && object->type_id_ != eTypeidPlayer) { return false; }
 
     auto* unit = object->as<CGUnit_C>();
+    if (is_loot && object->type_id_ == eTypeidPlayer) { return distance_sq <= player->skinRangeSq(unit, unit); }
     if (distance_sq > unit->getInteractDistanceSq()) { return false; }
-    if (is_loot) { return true; }
+    if (is_loot) {
+        if (unit->isLootable()) {
+            return player->canLoot(unit) || player->loot_target_ == unit->getGuid();
+        }
+        return (config.mask & eInteractLocked) != 0 || unit->skinningSkillMet();
+    }
     if (object->type_id_ == eTypeidPlayer && !unit->canBeSpellClickedByLocalPlayer(player)) { return false; }
     return player->canInteract(unit);
 }

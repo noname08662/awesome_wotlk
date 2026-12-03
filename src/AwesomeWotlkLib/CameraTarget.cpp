@@ -83,7 +83,7 @@ float corpseSelectionRadius(CGObject_C* object) {
 }  // namespace
 
 float targetSelectionRadius(CGObject_C* target) {
-    if (CGUnit_C* unit = target->asUnit()) { return unit->selectionRadius(); }
+    if (CGUnit_C* unit = target->as<CGUnit_C, eTypemaskUnit>()) { return unit->selectionRadius(); }
     const uint32_t type = target->entry_->type;
     if ((type & eTypemaskGameobject) != 0) { return gameObjectSelectionRadius(target); }
     if ((type & eTypemaskCorpse) != 0) { return corpseSelectionRadius(target); }
@@ -91,7 +91,7 @@ float targetSelectionRadius(CGObject_C* target) {
 }
 
 float focusHeight(CGObject_C* object) {
-    if (object->asUnit() != nullptr) { return object->getTrueScale() * object->height_; }
+    if (object->as<CGUnit_C, eTypemaskUnit>() != nullptr) { return object->getTrueScale() * object->height_; }
     if ((object->entry_->type & eTypemaskGameobject) != 0) { return object->scale_ * gameObjectHeight(object); }
     return object->scale_ * camera_action_cam::kObjectHeightDefault;
 }
