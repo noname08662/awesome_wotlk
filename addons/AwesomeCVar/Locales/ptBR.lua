@@ -1,4 +1,4 @@
-﻿-- Language: Portuguese (Brazil)
+-- Language: Portuguese (Brazil)
 local _, AwesomeCVar = ...
 
 if not AwesomeCVar.L then
