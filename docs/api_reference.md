@@ -796,6 +796,36 @@ Stops selection circles, AoE targeting circles and M2 ground decals from being c
 
 Hovering past a ground-targeted spell's maximum range keeps the targeting circle at the edge of that range, on the cursor's line, and a click casts there. Hovers far past the range and the sky keep the default out-of-range behavior. Below a spell's minimum range the circle is pushed out to it the same way. Based on the retail client.
 
+## Tab targeting cone CVars
+
+All angles are full horizontal angles centred on character facing. Each accepts 0–360 degrees; 360 permits all directions.
+
+- `tabTargetEnemyAngle`: enemy forward cone, default **60** degrees.
+- `tabTargetEnemyCloseAngle`: additional enemy close cone, default **360** degrees.
+- `tabTargetEnemyCloseRange`: enemy close-cone range in yards, default **10**, range 0–200.
+- `tabTargetFriendlyAngle`: friendly forward cone, default **60** degrees.
+- `tabTargetFriendlyCloseAngle`: additional friendly close cone, default **360** degrees.
+- `tabTargetFriendlyCloseRange`: friendly close-cone range in yards, default **10**, range 0–200.
+
+The close-cone distance is 3D centre-to-centre; the normal `tabTargetDistance` cap still applies. An enemy or friend qualifies geometrically if it is in its forward cone at any permitted distance, or in its close cone within its close range. The defaults correspond to the original client geometry: a 60-degree forward cone plus an all-direction close region within 10 yards. Default close cones allow targets behind the player. Angles affect the corresponding native nearest enemy, enemy-player, friend and friend-player commands and macros, not party/raid targeting. Normal client eligibility checks still apply. Native cycling keeps a candidate snapshot: cached candidates are rechecked against the cones, but newly eligible units may wait for a snapshot refresh, and its ordering can remain stale as units move. Persisted CVars from older builds keep their saved values until reset.
+
+## tabTargetEnemyPriority `CVar`
+**Arguments:** mode (number)  
+**Default:** 1
+
+- **0** = nearest first across both eligible enemy cones.
+- **1** = forward-cone targets first, then close-only targets; nearest first within each group (the default stock priority).
+
+The mode applies to native enemy and enemy-player cycling and the custom PvP selector. Friendly cycling uses forward-cone-first priority. Changing a cone setting or enemy priority expires the native snapshot. Native reverse cycling follows the native snapshot in reverse; custom PvP reverse cycles the sorted candidate list in reverse.
+
+## TargetPriorityPvp `CVar`
+**Arguments:** mode (number)  
+**Default:** 0
+
+Set to 3 for experimental enemy-player-only cycling on the nearest-enemy command in battlegrounds and arenas, or during detected open-world PvP. Set to 0 to disable it. Values 1 and 2 do not implement retail behaviour. Both enemy cones, `tabTargetEnemyPriority` and `tabTargetDistance` apply. Outside those PvP contexts, the normal client cycler is used with the configured cones.
+
+Open-world PvP detection is approximate: it requires the player combat flag and a direct hostile combat-log event involving a PvP-flagged enemy player observed within the preceding 15 seconds. It may miss pet/indirect combat, reloads or quiet engagements and may briefly persist during unrelated combat. The custom selection's visibility and line-of-sight semantics are not verified against the native client.
+
 ## tabTargetDistance `CVar`
 **Arguments:** `distance` (number)  
 **Default:** 41

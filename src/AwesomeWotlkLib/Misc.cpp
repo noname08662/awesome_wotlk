@@ -6,6 +6,7 @@
 #include <array>
 #include <bit>
 #include <cctype>
+#include <cstring>
 #include <charconv>
 #include <cmath>
 #include <format>
@@ -22,9 +23,11 @@
 #include "MiscGroundTargetClamp.h"
 #include "MiscInteraction.h"
 #include "MiscProjectedLayers.h"
+#include "MiscPvpTargetSelection.h"
 #include "Utils.h"
 
 #include "include/DB/DBRecords.h"
+#include "include/DB/ClientDB.h"
 #include "include/FrameScript/FrameScript.h"
 #include "include/Game/CGChat.h"
 #include "include/Game/CGGameUI.h"
@@ -479,6 +482,270 @@ void applyCombatLogStamp(int enabled) {
     game_ui::log_file_names[game_ui::eLogCombat] = path;
 }
 
+// 12340 client, checked against the user's executable. The four Lua entries
+// retain their native macro/protected-action gate; the cycler and its shared
+// candidate predicate are instrumented only while one of those entries runs.
+HOOKKIT_HOOK_HANDLE(pvpTargetNearest, 0x00525AD0, hookkit::Conv::eCdecl, int, LuaState*);
+HOOKKIT_HOOK_HANDLE(tabEnemyPlayer, 0x00525B10, hookkit::Conv::eCdecl, int, LuaState*);
+HOOKKIT_HOOK_HANDLE(tabFriend, 0x00525B50, hookkit::Conv::eCdecl, int, LuaState*);
+HOOKKIT_HOOK_HANDLE(tabFriendPlayer, 0x00525B90, hookkit::Conv::eCdecl, int, LuaState*);
+HOOKKIT_HOOK_HANDLE(tabCycler, 0x00524FC0, hookkit::Conv::eCdecl, void, int, int);
+HOOKKIT_HOOK_HANDLE(tabScanCandidate, 0x00524440, hookkit::Conv::eCdecl, int, guid_t, CGUnit_C*);
+struct NativeTabCandidate { guid_t guid; float distance_sq; uint32_t priority; };
+static_assert(sizeof(NativeTabCandidate) == 16);
+inline constexpr hookkit::WildAbi<3> kTabOriginalAbi{{
+    hookkit::ArgLoc::inReg(hookkit::Reg::eCx),
+    hookkit::ArgLoc::inReg(hookkit::Reg::eDx),
+    hookkit::ArgLoc::inReg(hookkit::Reg::eAx)}};
+// This independent invoker is pointed at the filter hook's original trampoline.
+HOOKKIT_HOOK_WILD_HANDLE(tabOriginalFilter, 0x00518E40, hookkit::Conv::eUsercall, int, kTabOriginalAbi,
+    CGUnit_C*, CGUnit_C*, int);
+// Capture the incoming stack only in the detour endpoint. Never invoke this
+// hook through operator(): eSp is meaningful only at the original call site.
+inline constexpr hookkit::WildAbi<4> kTabFilterAbi{{
+    hookkit::ArgLoc::inReg(hookkit::Reg::eCx),
+    hookkit::ArgLoc::inReg(hookkit::Reg::eDx),
+    hookkit::ArgLoc::inReg(hookkit::Reg::eAx),
+    hookkit::ArgLoc::inReg(hookkit::Reg::eSp)}};
+HOOKKIT_HOOK_WILD_HANDLE(tabFilter, 0x00518E40, hookkit::Conv::eUsercall, int, kTabFilterAbi,
+    CGUnit_C*, CGUnit_C*, int, const uintptr_t*);
+
+enum class TabSide { none, enemy, friendly };
+inline thread_local TabSide active_tab_side = TabSide::none;
+
+inline uint32_t pvp_target_hook_calls = 0;
+inline uint32_t pvp_target_candidate_count = 0;
+inline uint32_t tab_filter_scoped_calls = 0;
+inline uint32_t tab_filter_matched_calls = 0;
+inline uint32_t tab_filter_rejected = 0;
+inline uint32_t tab_priority_rewritten = 0;
+inline uintptr_t tab_filter_last_return = 0;
+inline LONG pvp_target_hook_error = 0;
+// A recent direct hostile interaction is a conservative proxy for open-world
+// player-vs-player combat. It expires even if unrelated PvE combat continues.
+inline bool pvp_world_event_seen = false;
+inline DWORD pvp_world_last_event = 0;
+inline constexpr DWORD kPvpWorldEventLifetimeMs = 15000;
+
+bool pvpTargetContext(CGPlayer_C* player) {
+    const auto* map = client_db::getRowById<MapRec>("map", game_ui::current_map_id);
+    if (map != nullptr && (map->instance_type == 3 || map->instance_type == MapRec::kInstanceArena)) { return true; }
+    return pvp_world_event_seen && (player->getValue<uint32_t>(eUnitFieldFlags) & eUnitFlagInCombat) != 0 &&
+        GetTickCount() - pvp_world_last_event <= kPvpWorldEventLifetimeMs;
+}
+
+int luaPvpTargetNote(LuaState* l) {
+    if (!game_ui::isInWorld() || extensions::console::kCvarRegistry->ref<"TargetPriorityPvp", int>() != 3) { return 0; }
+    const char* raw = lua::toString(l, 1);
+    if (raw == nullptr) { return 0; }
+    const guid_t guid = object_mgr::string2Guid(raw);
+    auto* player = object_mgr::get<CGPlayer_C>(object_mgr::getPlayerGuid(), eTypemaskPlayer);
+    auto* enemy = object_mgr::get<CGPlayer_C>(guid, eTypemaskPlayer);
+    constexpr uint32_t kPvpFlag = 0x00000100; // UNIT_FIELD_BYTES_2 byte 1, bit 0
+    if (player != nullptr && enemy != nullptr && enemy->type_id_ == eTypeidPlayer &&
+        (enemy->getValue<uint32_t>(eUnitFieldBytes2) & kPvpFlag) != 0 && player->canAttack(enemy)) {
+        pvp_world_event_seen = true;
+        pvp_world_last_event = GetTickCount();
+    }
+    return 0;
+}
+
+int luaPvpTargetReset(LuaState*) {
+    pvp_world_event_seen = false;
+    return 0;
+}
+
+
+// During the native cycler only, make its historical short rear-range equal
+// to its normal range. The scoped candidate predicate supplies the new cone.
+// 0x9fe7fc has just one code reference in the inspected executable (524553).
+struct TabScope {
+    TabSide previous;
+    float old_rear_range;
+    bool patched;
+    explicit TabScope(TabSide side) : previous(active_tab_side),
+        old_rear_range(*reinterpret_cast<const float*>(0x009FE7FC)), patched(false) {
+        active_tab_side = side;
+        const float full_range = *reinterpret_cast<const float*>(game_ui::kTabTargetRangeCapSqAddr);
+        patched = hookkit::forceWrite<float>(0x009FE7FC, full_range);
+        // Preserve native cycling while the character moves. Expire the native
+        // snapshot when configuration/side changes; otherwise its existing
+        // expiry policy applies, while each cached candidate is rechecked.
+        static float last_angle = -1.0f, last_close_angle = -1.0f, last_close_range = -1.0f;
+        static int last_priority = -1;
+        static TabSide last_side = TabSide::none;
+        if (game_ui::isInWorld()) {
+            const float angle = side == TabSide::enemy ?
+                extensions::console::kCvarRegistry->ref<"tabTargetEnemyAngle", float>() :
+                extensions::console::kCvarRegistry->ref<"tabTargetFriendlyAngle", float>();
+            const float close_angle = side == TabSide::enemy ?
+                extensions::console::kCvarRegistry->ref<"tabTargetEnemyCloseAngle", float>() :
+                extensions::console::kCvarRegistry->ref<"tabTargetFriendlyCloseAngle", float>();
+            const float close_range = side == TabSide::enemy ?
+                extensions::console::kCvarRegistry->ref<"tabTargetEnemyCloseRange", float>() :
+                extensions::console::kCvarRegistry->ref<"tabTargetFriendlyCloseRange", float>();
+            const int priority = side == TabSide::enemy ?
+                extensions::console::kCvarRegistry->ref<"tabTargetEnemyPriority", int>() : 0;
+            if (last_angle != angle || last_side != side || last_close_angle != close_angle ||
+                last_close_range != close_range || last_priority != priority) {
+                *reinterpret_cast<uint32_t*>(0x00BD08CC) = 0; // expire native snapshot
+                last_angle = angle; last_side = side; last_close_angle = close_angle;
+                last_close_range = close_range; last_priority = priority;
+            }
+        }
+    }
+    ~TabScope() {
+        if (patched) { hookkit::forceWrite<float>(0x009FE7FC, old_rear_range); }
+        active_tab_side = previous;
+    }
+};
+
+HOOKKIT_BIND(pvpTargetNearest_hook, [](LuaState* l) {
+    ++pvp_target_hook_calls;
+    pvp_target_candidate_count = 0;
+    TabScope scope(TabSide::enemy);
+    return pvpTargetNearest{}(l);
+});
+HOOKKIT_BIND(tabEnemyPlayer_hook, [](LuaState* l) {
+    TabScope scope(TabSide::enemy); return tabEnemyPlayer{}(l);
+});
+HOOKKIT_BIND(tabFriend_hook, [](LuaState* l) {
+    TabScope scope(TabSide::friendly); return tabFriend{}(l);
+});
+HOOKKIT_BIND(tabFriendPlayer_hook, [](LuaState* l) {
+    TabScope scope(TabSide::friendly); return tabFriendPlayer{}(l);
+});
+
+HOOKKIT_BIND(tabFilter_hook, [](CGUnit_C* origin, CGUnit_C* candidate, int mode, const uintptr_t* entry_stack) {
+    tabOriginalFilter::target.store(tabFilter::target.load());
+    if (!tabOriginalFilter{}(origin, candidate, mode)) return 0;
+    if (active_tab_side == TabSide::none || entry_stack == nullptr) return 1;
+    ++tab_filter_scoped_calls;
+    // hookkit's current eSp endpoint materializes original ESP + 4, not ESP:
+    // push esp saves the pre-push value, and the shim adds bytes_pushed + 4.
+    // The original call's return address is therefore one word before it.
+    const uintptr_t caller = entry_stack[-1];
+    tab_filter_last_return = caller;
+    // Only the cycler's scan and snapshot-recheck callsites. Nested unrelated
+    // target-by-name or other uses of the shared predicate stay untouched.
+    if (caller != 0x0052448B && caller != 0x00525216) return 1;
+    ++tab_filter_matched_calls;
+    // Origin may be a vehicle; use actual player facing, matching custom PvP.
+    auto* player = object_mgr::get<CGPlayer_C>(object_mgr::getPlayerGuid(), eTypemaskPlayer);
+    if (player == nullptr || candidate == nullptr) return 0;
+    Vec3f pos, other; player->getPosition(pos); candidate->getPosition(other);
+    const float angle = active_tab_side == TabSide::enemy ?
+        extensions::console::kCvarRegistry->ref<"tabTargetEnemyAngle", float>() :
+        extensions::console::kCvarRegistry->ref<"tabTargetFriendlyAngle", float>();
+    const float dx = other.x - pos.x, dy = other.y - pos.y, dz = other.z - pos.z;
+    const float close_angle = active_tab_side == TabSide::enemy ?
+        extensions::console::kCvarRegistry->ref<"tabTargetEnemyCloseAngle", float>() :
+        extensions::console::kCvarRegistry->ref<"tabTargetFriendlyCloseAngle", float>();
+    const float close_range = active_tab_side == TabSide::enemy ?
+        extensions::console::kCvarRegistry->ref<"tabTargetEnemyCloseRange", float>() :
+        extensions::console::kCvarRegistry->ref<"tabTargetFriendlyCloseRange", float>();
+    const bool eligible = pvp_target_prototype::inTargetCones(dx, dy, player->getFacing(),
+        dx*dx + dy*dy + dz*dz, angle, close_angle, close_range);
+    if (eligible) return 1;
+    ++tab_filter_rejected;
+    return 0;
+});
+
+// The native scan appends {GUID, distance squared, priority} to this array.
+// Set the priority flag only on the entry just appended, leaving the native
+// eligibility, distance sorting and selection/cycling logic intact. The native
+// comparator puts priority 1 before 0, then sorts by distance.
+HOOKKIT_BIND(tabScanCandidate_hook, [](guid_t guid, CGUnit_C* origin) {
+    if (active_tab_side == TabSide::none) return tabScanCandidate{}(guid, origin);
+    const uint32_t before = *reinterpret_cast<const uint32_t*>(0x00BD0C00);
+    const int result = tabScanCandidate{}(guid, origin);
+    const uint32_t after = *reinterpret_cast<const uint32_t*>(0x00BD0C00);
+    auto* entries = *reinterpret_cast<NativeTabCandidate**>(0x00BD0C04);
+    if (after == before + 1 && entries != nullptr && entries[before].guid == guid) {
+        auto& entry = entries[before];
+        ++tab_priority_rewritten;
+        if (active_tab_side == TabSide::enemy &&
+            extensions::console::kCvarRegistry->ref<"tabTargetEnemyPriority", int>() == 0) {
+            entry.priority = 1; // nearest across both cones
+        } else {
+            auto* player = object_mgr::get<CGPlayer_C>(object_mgr::getPlayerGuid(), eTypemaskPlayer);
+            auto* unit = object_mgr::get<CGUnit_C>(guid, eTypemaskUnit);
+            if (player == nullptr || unit == nullptr) { entry.priority = 0; }
+            else {
+                Vec3f pos, other; player->getPosition(pos); unit->getPosition(other);
+                const float angle = active_tab_side == TabSide::enemy ?
+                    extensions::console::kCvarRegistry->ref<"tabTargetEnemyAngle", float>() :
+                    extensions::console::kCvarRegistry->ref<"tabTargetFriendlyAngle", float>();
+                entry.priority = pvp_target_prototype::inForwardCone(other.x - pos.x, other.y - pos.y,
+                    player->getFacing(), angle) ? 1 : 0;
+            }
+        }
+    }
+    return result;
+});
+
+HOOKKIT_BIND(tabCycler_hook, [](int reverse, int mode) {
+    if (active_tab_side != TabSide::enemy || mode != 1 || !game_ui::isInWorld() ||
+        extensions::console::kCvarRegistry->ref<"TargetPriorityPvp", int>() != 3) {
+        tabCycler{}(reverse, mode); return;
+    }
+    auto* player = object_mgr::get<CGPlayer_C>(object_mgr::getPlayerGuid(), eTypemaskPlayer);
+    if (player == nullptr || !pvpTargetContext(player)) { tabCycler{}(reverse, mode); return; }
+    const float angle = extensions::console::kCvarRegistry->ref<"tabTargetEnemyAngle", float>();
+    const float facing = player->getFacing();
+    const float range = extensions::console::kCvarRegistry->ref<"tabTargetDistance", float>();
+    const float close_angle = extensions::console::kCvarRegistry->ref<"tabTargetEnemyCloseAngle", float>();
+    const float close_range = extensions::console::kCvarRegistry->ref<"tabTargetEnemyCloseRange", float>();
+    const bool narrow_first = extensions::console::kCvarRegistry->ref<"tabTargetEnemyPriority", int>() != 0;
+    Vec3f pos;
+    player->getPosition(pos);
+    std::vector<pvp_target_prototype::Candidate> candidates;
+    object_mgr::enumObjects([&](guid_t guid) {
+        if (guid == player->getGuid()) { return true; }
+        auto* unit = object_mgr::get<CGPlayer_C>(guid, eTypemaskPlayer);
+        if (unit == nullptr || unit->type_id_ != eTypeidPlayer ||
+            unit->getValue<int32_t>(eUnitFieldHealth) <= 0 || !unit->canBeTargetted() ||
+            !player->canAttack(unit)) { return true; }
+        Vec3f enemy_pos;
+        unit->getPosition(enemy_pos);
+        const float distance_sq = static_cast<float>(unit->getDistanceToPosSq(&pos));
+        const float dx = enemy_pos.x - pos.x, dy = enemy_pos.y - pos.y;
+        if (!pvp_target_prototype::inTargetCones(dx, dy, facing, distance_sq, angle, close_angle, close_range)) { return true; }
+        if (distance_sq <= range * range) {
+            candidates.push_back({guid, distance_sq, pvp_target_prototype::inForwardCone(dx, dy, facing, angle)});
+        }
+        return true;
+    });
+    pvp_target_candidate_count = static_cast<uint32_t>(candidates.size());
+    const guid_t chosen = pvp_target_prototype::select(candidates, object_mgr::getTargetGuid(), reverse, narrow_first);
+    if (chosen != 0) { game_ui::target{}(chosen); }
+});
+
+// Both hooks are installed at startup because the cone applies even with PvP
+// mode off. The CVar is read at each cycler invocation.
+void applyPvpTargetMode(int, bool) {}
+
+int luaPvpTabDebug(LuaState* l) {
+    lua::pushBoolean(l, pvpTargetNearest_hook::attached.load());
+    lua::pushNumber(l, pvp_target_hook_error);
+    lua::pushNumber(l, pvp_target_hook_calls);
+    lua::pushNumber(l, pvp_target_candidate_count);
+    return 4;
+}
+
+int luaTabConeDebug(LuaState* l) {
+    lua::pushBoolean(l, pvpTargetNearest_hook::attached.load());
+    lua::pushBoolean(l, tabFilter_hook::attached.load());
+    lua::pushBoolean(l, tabCycler_hook::attached.load());
+    lua::pushNumber(l, tab_filter_scoped_calls);
+    lua::pushNumber(l, tab_filter_matched_calls);
+    lua::pushNumber(l, tab_filter_rejected);
+    lua::pushNumber(l, tab_filter_last_return);
+    lua::pushBoolean(l, tabScanCandidate_hook::attached.load());
+    lua::pushNumber(l, tab_priority_rewritten);
+    return 9;
+}
+
 void applyTabTargetDistance(float distance, bool changed) {
     if (!changed) { return; }
     hookkit::forceWrite<float>(game_ui::kTabTargetRangeCapSqAddr, distance * distance);
@@ -804,7 +1071,11 @@ int luaCaptureFrame(LuaState* l) {
 }
 
 int luaOpenMisc(LuaState* l) {
-    static constexpr std::array<lua::LuaLReg, 6> kFuncs = {{
+    static constexpr std::array<lua::LuaLReg, 10> kFuncs = {{
+        {.name = "PvpTabDebug", .func = luaPvpTabDebug},
+        {.name = "TabConeDebug", .func = luaTabConeDebug},
+        {.name = "PvpTargetNote", .func = luaPvpTargetNote},
+        {.name = "PvpTargetReset", .func = luaPvpTargetReset},
         {.name = "FlashWindow", .func = luaFlashWindow},
         {.name = "IsWindowFocused", .func = luaIsWindowFocused},
         {.name = "FocusWindow", .func = luaFocusWindow},
@@ -824,6 +1095,32 @@ void onEnterWorld() {
     CGUIBindings::get()->registerBinding("AWESOME_KEYBIND", "INTERACTIONKEYBIND", "Interaction Button",
         "AWESOME_WOTLK_KEYBINDS", "Awesome Wotlk Keybinds", "QueueInteract()");
     static_cast<void>(framescript::execute{}(misc_capture_frame_lua::kFrameCaptureCommands, "FrameCapture", nullptr));
+    // WotLK 3.3.5 combat log arguments: timestamp, event, source GUID/name/flags,
+    // destination GUID/name/flags. This observes events only; it performs no targeting.
+    static constexpr char kPvpTargetEvents[] = R"lua(
+if not AwesomePvpTabTracker then
+    local f = CreateFrame("Frame", "AwesomePvpTabTracker")
+    f:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
+    f:RegisterEvent("PLAYER_REGEN_ENABLED")
+    f:SetScript("OnEvent", function(self, event, ...)
+        if event == "PLAYER_REGEN_ENABLED" then PvpTargetReset(); return end
+        local _, kind, source, _, sourceFlags, dest, _, destFlags = ...
+        if not kind then return end
+        local hostileEvent = kind:find("_DAMAGE$") or kind:find("_MISSED$") or
+            kind == "SPELL_AURA_APPLIED" or kind == "SPELL_AURA_REFRESH" or
+            kind == "SPELL_INTERRUPT" or kind == "SPELL_DISPEL" or
+            kind == "SPELL_DRAIN" or kind == "SPELL_LEECH"
+        if not hostileEvent then return end
+        local me, pet = UnitGUID("player"), UnitGUID("pet")
+        local enemy, flags
+        if source and (source == me or (pet and source == pet)) then enemy, flags = dest, destFlags
+        elseif dest and (dest == me or (pet and dest == pet)) then enemy, flags = source, sourceFlags end
+        if enemy and flags and bit.band(flags, COMBATLOG_OBJECT_TYPE_PLAYER) ~= 0 and
+            bit.band(flags, COMBATLOG_OBJECT_REACTION_HOSTILE) ~= 0 then PvpTargetNote(enemy) end
+    end)
+end
+)lua";
+    static_cast<void>(framescript::execute{}(kPvpTargetEvents, "PvpTabTracker", nullptr));
 
     if (LuaState* l = lua::getLuaState()) {
         const char* chat_path = game_ui::log_file_names[game_ui::eLogChat];
@@ -839,6 +1136,7 @@ void onEnterWorld() {
 }
 
 void onLeaveWorld() {
+    pvp_world_event_seen = false;
     misc_interaction::interact.reset();
     misc_capture_frame::frame_capture.pending = {};
     misc_capture_frame::updateCaptureHooks();
@@ -889,6 +1187,14 @@ void misc::initialize(hookkit::HookTransaction& tx) {
     cvars.add<int>({.name = "objectHighlightMode", .init = 0, .min{0}, .max{2}, .on_change = applyObjHlMode});
     cvars.add<int>({.name = "chatLogSessionKey", .init = 1, .min{0}, .max{1}, .on_change = applyChatLogStamp});
     cvars.add<int>({.name = "combatLogSessionKey", .init = 1, .min{0}, .max{1}, .on_change = applyCombatLogStamp});
+    cvars.add<float>({.name = "tabTargetEnemyAngle", .init = 60.0f, .min{0.0f}, .max{360.0f}});
+    cvars.add<float>({.name = "tabTargetEnemyCloseAngle", .init = 360.0f, .min{0.0f}, .max{360.0f}});
+    cvars.add<float>({.name = "tabTargetEnemyCloseRange", .init = 10.0f, .min{0.0f}, .max{200.0f}});
+    cvars.add<int>({.name = "tabTargetEnemyPriority", .init = 1, .min{0}, .max{1}});
+    cvars.add<float>({.name = "tabTargetFriendlyAngle", .init = 60.0f, .min{0.0f}, .max{360.0f}});
+    cvars.add<float>({.name = "tabTargetFriendlyCloseAngle", .init = 360.0f, .min{0.0f}, .max{360.0f}});
+    cvars.add<float>({.name = "tabTargetFriendlyCloseRange", .init = 10.0f, .min{0.0f}, .max{200.0f}});
+    cvars.add<int>({.name = "TargetPriorityPvp", .init = 0, .min{0}, .max{3}, .on_change = applyPvpTargetMode});
     cvars.add<float>({
         .name = "tabTargetDistance",
         .init = 41.0f,
@@ -959,6 +1265,32 @@ void misc::initialize(hookkit::HookTransaction& tx) {
     extensions::framescript::kOnEnter->add(onEnterWorld);
     extensions::framescript::kOnLeave->add(onLeaveWorld);
     extensions::framescript::kOnUpdate->add(onUpdate);
+
+    // Refuse all targeting hooks if this is not the inspected client layout.
+    const unsigned char lua_entry[] = {0x55, 0x8b, 0xec, 0x83, 0x3d, 0x4c, 0xaf, 0xbe, 0x00, 0x00};
+    const unsigned char cycler_entry[] = {0x55, 0x8b, 0xec, 0x51, 0x53, 0x56, 0x57};
+    const unsigned char filter_entry[] = {0x55, 0x8b, 0xec, 0x83, 0xec, 0x10, 0x83, 0xc0, 0xff};
+    const unsigned char candidate_entry[] = {0x55, 0x8b, 0xec, 0x8b, 0x45, 0x0c, 0x8b, 0x4d, 0x08};
+    // Check the critical callsites and short-range operand as well as entries.
+    const unsigned char scan_call[] = {0xe8, 0xb5, 0x49, 0xff, 0xff};
+    const unsigned char recheck_call[] = {0xe8, 0x2a, 0x3c, 0xff, 0xff};
+    const unsigned char rear_load[] = {0xd9, 0x05, 0xfc, 0xe7, 0x9f, 0x00};
+    const unsigned char array_append[] = {0xb9, 0xfc, 0x0b, 0xbd, 0x00, 0xe8, 0x0a, 0xdc, 0xff, 0xff};
+    const unsigned char sort_entry[] = {0x68, 0xd0, 0x31, 0x51, 0x00, 0x6a, 0x10, 0x50, 0xa1, 0x04, 0x0c, 0xbd, 0x00};
+    const unsigned char comparator[] = {0x8b, 0x42, 0x0c, 0x3b, 0x41, 0x0c, 0x74, 0x0f, 0x33, 0xc9, 0x85, 0xc0};
+    const auto matches = [](uintptr_t address, const void* bytes, size_t size) {
+        return std::memcmp(reinterpret_cast<const void*>(address), bytes, size) == 0;
+    };
+    if (matches(0x525ad0, lua_entry, sizeof(lua_entry)) && matches(0x525b10, lua_entry, sizeof(lua_entry)) &&
+        matches(0x525b50, lua_entry, sizeof(lua_entry)) && matches(0x525b90, lua_entry, sizeof(lua_entry)) &&
+        matches(0x524fc0, cycler_entry, sizeof(cycler_entry)) && matches(0x518e40, filter_entry, sizeof(filter_entry)) &&
+        matches(0x524440, candidate_entry, sizeof(candidate_entry)) &&
+        matches(0x524486, scan_call, sizeof(scan_call)) && matches(0x525211, recheck_call, sizeof(recheck_call)) &&
+        matches(0x524553, rear_load, sizeof(rear_load)) && matches(0x5245bc, array_append, sizeof(array_append)) &&
+        matches(0x52518f, sort_entry, sizeof(sort_entry)) && matches(0x5131e1, comparator, sizeof(comparator))) {
+        tx.attach(pvpTargetNearest_hook{}, tabEnemyPlayer_hook{}, tabFriend_hook{}, tabFriendPlayer_hook{},
+            tabCycler_hook{}, tabFilter_hook{}, tabScanCandidate_hook{});
+    } else { pvp_target_hook_error = ERROR_BAD_EXE_FORMAT; }
 
     tx.forceWrite<const float*>(CGChatBubbleFrame::kUpdateRangeSqRefAddr, &CGChatBubbleFrame::engine_range_sq);
     tx.forceWrite<const float*>(CGChatBubbleFrame::kInitializeMaxWidthRefAddr, &CGChatBubbleFrame::max_width);

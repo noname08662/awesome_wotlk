@@ -1,4 +1,4 @@
-﻿-- Language: Simplified Chinese
+-- Language: Simplified Chinese
 local _, AwesomeCVar = ...
 
 if not AwesomeCVar.L then

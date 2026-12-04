@@ -38,6 +38,7 @@ add_library(
         "MiscCaptureFrameLua.h"
         "MiscGroundTargetClamp.h"
         "MiscInteraction.h"
+        "MiscPvpTargetSelection.h"
         "MiscProjectedLayers.h"
         "MSDF.h" "MSDF.cpp"
         "MSDFCache.h" "MSDFCache.cpp"
