@@ -250,7 +250,7 @@ HOOKKIT_BIND(CGxDevice::initUIShaders_hook, []() {
 // past the end it holds the last step like the engine's reverse hold
 HOOKKIT_BIND(CCooldown::onLayoutFrameSizeChanged_hook, [](CLayoutFrame* layout_frame, const Rectf* rect) -> int {
     const int res = CCooldown::onLayoutFrameSizeChanged_hook{}(layout_frame, rect);
-    auto* self = reinterpret_cast<CCooldown*>(layout_frame);
+    auto* self = static_cast<CCooldown*>(layout_frame);
     if (self->is_shown_ == 0 || self->duration_ == 0) { return res; }
     const uint32_t elapsed = static_cast<uint32_t>(os::getAsyncTimeMs{}()) - self->start_time_;
     self->elapsed_time_ = std::min(elapsed, self->duration_ - 1);
