@@ -133,24 +133,25 @@ struct Settings {
     }
 
     [[nodiscard]]
+    static constexpr bool isEdgeMode(ClampMode mode) {
+        return mode == ClampMode::eAllEdges || mode == ClampMode::eBossEdges;
+    }
+
+    [[nodiscard]]
+    static constexpr bool isBossMode(ClampMode mode) {
+        return mode == ClampMode::eBoss || mode == ClampMode::eBossEdges;
+    }
+
+    [[nodiscard]]
     bool clampAllEdges() const {
-        return clampMode() == ClampMode::eAllEdges || clampMode() == ClampMode::eBossEdges;
+        return isEdgeMode(clampMode());
     }
 
     template <typename RankFn>
     [[nodiscard]]
     bool clampsRank(const RankFn& rank) const {
-        switch (clampMode()) {
-            case ClampMode::eAll:
-            case ClampMode::eAllEdges:
-                return true;
-            case ClampMode::eBoss:
-            case ClampMode::eBossEdges:
-                return rank() == eRankWorldboss;
-            case ClampMode::eDisabled:
-            default:
-                return false;
-        }
+        const ClampMode mode = clampMode();
+        return mode != ClampMode::eDisabled && (!isBossMode(mode) || rank() == eRankWorldboss);
     }
 
     // enemy is anything not friendly, as in stacking

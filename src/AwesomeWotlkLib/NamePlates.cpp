@@ -33,12 +33,32 @@ namespace {
 using extensions::console::kEventRegistry;
 
 // whether an off-screen plate of this unit is kept alive and clamped
+template <ClampMode Clamp>
 bool clampsUnit(CGUnit_C* unit) {
-    const Settings& s = *kSettings;
-    return s.clampMode() != ClampMode::eDisabled &&
-        s.clampFilterPasses(unit->getGuid(), object_mgr::getTargetGuid(), game_ui::inCombatLockdown()) &&
-        s.clampsRank([unit] { return unit->getCreatureRank(); }) &&
-        s.clampsAffiliation([unit] { return unit->isFriendly(); });
+    if constexpr (Clamp == ClampMode::eDisabled) {
+        return false;
+    } else {
+        const Settings& s = *kSettings;
+        return s.clampFilterPasses(unit->getGuid(), object_mgr::getTargetGuid(), game_ui::inCombatLockdown()) &&
+            (!Settings::isBossMode(Clamp) || unit->getCreatureRank() == eRankWorldboss) &&
+            s.clampsAffiliation([unit] { return unit->isFriendly(); });
+    }
+}
+
+bool clampsUnit(CGUnit_C* unit) {
+    switch (kSettings->clampMode()) {
+        case ClampMode::eAll:
+            return clampsUnit<ClampMode::eAll>(unit);
+        case ClampMode::eBoss:
+            return clampsUnit<ClampMode::eBoss>(unit);
+        case ClampMode::eAllEdges:
+            return clampsUnit<ClampMode::eAllEdges>(unit);
+        case ClampMode::eBossEdges:
+            return clampsUnit<ClampMode::eBossEdges>(unit);
+        case ClampMode::eDisabled:
+        default:
+            return false;
+    }
 }
 
 bool plateInRange(CGUnit_C* unit) {
@@ -66,13 +86,14 @@ HOOKKIT_BIND(CGUnit_C::updateReaction_hook, [](CGUnit_C* self, char update_all) 
 });
 
 // full replacement; the engine's own caller cleans the stack, see the nop in initialize
-HOOKKIT_BIND(CGUnit_C::isVisible_hook, [](CGUnit_C* self, CGWorldFrame* wf, Vec3f* out) {
+template <bool AtBase, ClampMode Clamp>
+bool plateVisible(CGUnit_C* self, CGWorldFrame* wf, Vec3f* out) {
     if (self->nameplate_ == nullptr && !self->readyForPlate()) { return false; }
 
     const Settings& s = *kSettings;
     Vec3f world_pos;
     if (self->nameChainPlaced()) {
-        if (s.other_at_base != 0 && self->canPutPlateAtBase()) {
+        if (AtBase && self->canPutPlateAtBase()) {
             // no placement: the plate's top goes on the point, where retail puts its bottom
             world_pos = self->plateBasePosition(wf->camera_, self->selectionRadius());
         } else {
@@ -98,22 +119,22 @@ HOOKKIT_BIND(CGUnit_C::isVisible_hook, [](CGUnit_C* self, CGWorldFrame* wf, Vec3
         // it, prevents static names popping in
         if (within(kHalfPlate) || within(wf->nameHalfExtent(self, depth, s.placement))) { return true; }
     }
-    if (!clampsUnit(self)) { return false; }
-    switch (s.clampMode()) {
-        case ClampMode::eAll:
-        case ClampMode::eBoss:
-            return mask == 7;
-        case ClampMode::eAllEdges:
-        case ClampMode::eBossEdges:
-            return mask > 0;
-        case ClampMode::eDisabled:
-        default:
-            return false;
+    if (!clampsUnit<Clamp>(self)) { return false; }
+    if constexpr (Settings::isEdgeMode(Clamp)) {
+        return mask > 0;
+    } else {
+        return mask == 7;
     }
-});
+}
+
+constexpr ClickLogic clickLogic(MouseMode mode) {
+    if (hasFlag(mode, MouseMode::eClickThruEnemy)) { return ClickLogic::eThruEnemy; }
+    if (hasFlag(mode, MouseMode::eClickThruFriend)) { return ClickLogic::eThruFriend; }
+    return ClickLogic::eNone;
+}
 
 // full replacement
-template <FreezeMode Mode, FreezeAffiliation Affiliation>
+template <FreezeMode Mode, FreezeAffiliation Affiliation, ClickLogic Click>
 void pickFocus(Vec3f* pos) {
     const CGInputControl* input = CGInputControl::get{}();
     if (input == nullptr) { return; }
@@ -121,16 +142,7 @@ void pickFocus(Vec3f* pos) {
     // the engine holds focus still under a mouse button, the pre-press pick stays the plate pressed on
     CGNamePlateFrame*& focus = CGNamePlateFrame::focus;
     if ((input->control_flags_ & CGInputControl::kMouseBusyFlags) == 0) {
-        const MouseMode mode = derived_settings.mouse_mode;
-        CGNamePlateFrame* prio;
-        if (hasFlag(mode, MouseMode::eClickThruEnemy)) {
-            prio = kPlates->pickPlate<ClickLogic::eThruEnemy>(pos);
-        } else if (hasFlag(mode, MouseMode::eClickThruFriend)) {
-            prio = kPlates->pickPlate<ClickLogic::eThruFriend>(pos);
-        } else {
-            prio = kPlates->pickPlate<ClickLogic::eNone>(pos);
-        }
-
+        CGNamePlateFrame* prio = kPlates->pickPlate<Click>(pos);
         if (prio != focus) {
             if (focus != nullptr) { focus->onFocusLost(); }
             focus = prio;
@@ -168,18 +180,27 @@ HOOKKIT_BIND(CGUnit_C::updateSpellCastBars_hook, [](CGUnit_C* self, uint32_t tim
     if (CGNamePlateFrame* plate = self->nameplate_) { plate->updateCastBar(self, time); }
 });
 
-bool castBarsOnAll() { return CGUnit_C::updateSpellCastBars_hook::attached.load(std::memory_order_relaxed); }
+HOOKKIT_BIND(CGUnit_C::stopNamePlateSpellbar_hook, [](CGUnit_C*) {});
 
-void refreshCastBar(guid_t guid) {
-    if (auto* unit = object_mgr::get<CGUnit_C>(guid, eTypemaskUnit)) {
-        CGUnit_C::updateSpellCastBars_hook::viaDetour(unit, frame_time::cur_time_ms);
+template <bool CastBars>
+void onTarget(guid_t guid) {
+    game_ui::target{}(guid);
+    if constexpr (CastBars) {
+        if (auto* unit = object_mgr::get<CGUnit_C>(object_mgr::getTargetGuid(), eTypemaskUnit)) {
+            CGUnit_C::updateSpellCastBars_hook::viaDetour(unit, frame_time::cur_time_ms);
+        }
     }
+    markDirty();
 }
 
 void applyCastBars(int enabled, bool changed) {
     if (!changed) { return; }
     const bool on = enabled != 0;
     static_cast<void>(hookkit::HookTransaction::reinstallIf(CGUnit_C::updateSpellCastBars_hook{}, on));
+    static_cast<void>(hookkit::HookTransaction::reinstallIf(CGUnit_C::stopNamePlateSpellbar_hook{}, on));
+    using TargetHook = game_ui::target_hook;
+    static_cast<void>(hookkit::HookTransaction::reinstall(
+        TargetHook{}, on ? TargetHook::staticDetour<onTarget<true>>() : TargetHook::staticDetour<onTarget<false>>()));
     if (!game_ui::isInWorld()) { return; }
     const guid_t target = object_mgr::getTargetGuid();
     for (const Entry* e : kPlates->get()) {
@@ -190,16 +211,8 @@ void applyCastBars(int enabled, bool changed) {
     }
 }
 
-HOOKKIT_BIND(game_ui::target_hook, [](guid_t guid) {
-    game_ui::target{}(guid);
-    if (castBarsOnAll()) { refreshCastBar(object_mgr::getTargetGuid()); }
-    markDirty();
-});
-
 HOOKKIT_BIND(game_ui::clearTarget_hook, [](guid_t guid, int flag) {
-    const guid_t previous = object_mgr::getTargetGuid();
     game_ui::clearTarget{}(guid, flag);
-    if (castBarsOnAll() && previous != 0 && previous != object_mgr::getTargetGuid()) { refreshCastBar(previous); }
     markDirty();
 });
 
@@ -322,6 +335,32 @@ int plateDrawn(CMapEntity* entity) {
     return std::ranges::any_of(*kOpenClampViews, [entity](views::Id id) { return views::reached(id, entity); }) ? 1 : 0;
 }
 
+using VisibleHook = CGUnit_C::isVisible_hook;
+
+template <bool AtBase>
+void* visibleDetour(ClampMode clamp) {
+    switch (clamp) {
+        case ClampMode::eAll:
+            return VisibleHook::staticDetour<plateVisible<AtBase, ClampMode::eAll>>();
+        case ClampMode::eBoss:
+            return VisibleHook::staticDetour<plateVisible<AtBase, ClampMode::eBoss>>();
+        case ClampMode::eAllEdges:
+            return VisibleHook::staticDetour<plateVisible<AtBase, ClampMode::eAllEdges>>();
+        case ClampMode::eBossEdges:
+            return VisibleHook::staticDetour<plateVisible<AtBase, ClampMode::eBossEdges>>();
+        case ClampMode::eDisabled:
+        default:
+            return VisibleHook::staticDetour<plateVisible<AtBase, ClampMode::eDisabled>>();
+    }
+}
+
+void applyVisible() {
+    const Settings& s = *kSettings;
+    void* detour = s.other_at_base != 0 ? visibleDetour<true>(s.clampMode()) : visibleDetour<false>(s.clampMode());
+    static_cast<void>(hookkit::HookTransaction::reinstall(VisibleHook{}, detour));
+    markDirty();
+}
+
 void applyClampMode(int, bool changed) {
     if (!changed) { return; }
     const Settings& s = *kSettings;
@@ -342,8 +381,8 @@ void applyClampMode(int, bool changed) {
     static_cast<void>(hookkit::HookTransaction::reinstallIf<plateDrawn>(plateGateFirst_call{}, on));
     static_cast<void>(hookkit::HookTransaction::reinstallIf<plateDrawn>(plateGateSecond_call{}, on));
     static_cast<void>(hookkit::HookTransaction::reinstallIf<plateDrawn>(plateGateUpdate_call{}, on));
+    applyVisible();
     kPlates->refreshClamping();
-    markDirty();
 }
 
 void applyStackingMode(int, bool changed) {
@@ -359,44 +398,64 @@ void applyDerived() {
 
 using FocusHook = CGUnit_C::setNamePlateFocus_hook;
 
-template <FreezeMode Mode>
+template <FreezeMode Mode, ClickLogic Click>
 void* focusDetour(FreezeAffiliation affiliation) {
-    switch (affiliation) {
-        case FreezeAffiliation::eEnemy:
-            return FocusHook::staticDetour<pickFocus<Mode, FreezeAffiliation::eEnemy>>();
-        case FreezeAffiliation::eFriendly:
-            return FocusHook::staticDetour<pickFocus<Mode, FreezeAffiliation::eFriendly>>();
-        case FreezeAffiliation::eAll:
-        default:
-            return FocusHook::staticDetour<pickFocus<Mode, FreezeAffiliation::eAll>>();
+    if constexpr (Mode == FreezeMode::eDisabled) {
+        return FocusHook::staticDetour<pickFocus<Mode, FreezeAffiliation::eAll, Click>>();
+    } else {
+        switch (affiliation) {
+            case FreezeAffiliation::eEnemy:
+                return FocusHook::staticDetour<pickFocus<Mode, FreezeAffiliation::eEnemy, Click>>();
+            case FreezeAffiliation::eFriendly:
+                return FocusHook::staticDetour<pickFocus<Mode, FreezeAffiliation::eFriendly, Click>>();
+            case FreezeAffiliation::eAll:
+            default:
+                return FocusHook::staticDetour<pickFocus<Mode, FreezeAffiliation::eAll, Click>>();
+        }
     }
 }
 
-// the focus hook is always attached, the freeze cvars only pick its variant
-void applyFreeze() {
-    const Settings& s = *kSettings;
-    const auto affiliation = static_cast<FreezeAffiliation>(s.freeze_affiliation);
-    void* detour;
-    switch (static_cast<FreezeMode>(s.freeze_mode)) {
+template <ClickLogic Click>
+void* focusDetour(FreezeMode mode, FreezeAffiliation affiliation) {
+    switch (mode) {
         case FreezeMode::eAlways:
-            detour = focusDetour<FreezeMode::eAlways>(affiliation);
-            break;
+            return focusDetour<FreezeMode::eAlways, Click>(affiliation);
         case FreezeMode::eCombat:
-            detour = focusDetour<FreezeMode::eCombat>(affiliation);
-            break;
+            return focusDetour<FreezeMode::eCombat, Click>(affiliation);
         case FreezeMode::eAlwaysNoTarget:
-            detour = focusDetour<FreezeMode::eAlwaysNoTarget>(affiliation);
-            break;
+            return focusDetour<FreezeMode::eAlwaysNoTarget, Click>(affiliation);
         case FreezeMode::eCombatNoTarget:
-            detour = focusDetour<FreezeMode::eCombatNoTarget>(affiliation);
-            break;
+            return focusDetour<FreezeMode::eCombatNoTarget, Click>(affiliation);
         case FreezeMode::eDisabled:
         default:
-            detour = FocusHook::staticDetour<pickFocus<FreezeMode::eDisabled, FreezeAffiliation::eAll>>();
+            return focusDetour<FreezeMode::eDisabled, Click>(affiliation);
+    }
+}
+
+void applyFocus() {
+    const Settings& s = *kSettings;
+    const auto mode = static_cast<FreezeMode>(s.freeze_mode);
+    const auto affiliation = static_cast<FreezeAffiliation>(s.freeze_affiliation);
+    void* detour;
+    switch (clickLogic(derived_settings.mouse_mode)) {
+        case ClickLogic::eThruEnemy:
+            detour = focusDetour<ClickLogic::eThruEnemy>(mode, affiliation);
+            break;
+        case ClickLogic::eThruFriend:
+            detour = focusDetour<ClickLogic::eThruFriend>(mode, affiliation);
+            break;
+        case ClickLogic::eNone:
+        default:
+            detour = focusDetour<ClickLogic::eNone>(mode, affiliation);
             break;
     }
     static_cast<void>(hookkit::HookTransaction::reinstall(FocusHook{}, detour));
     markDirty();
+}
+
+void applyMouseMode() {
+    applyDerived();
+    applyFocus();
 }
 
 void applyDistance(float distance, bool changed) {
@@ -512,9 +571,15 @@ void name_plates::initialize(hookkit::HookTransaction& tx) {
         .init = 0,
         .min{0},
         .max{1},
-        .on_change = markDirty
+        .on_change = applyVisible
     });
-    cvars.add<int>({.name = "nameplateMouseMode", .init = 0, .min{0}, .max{kMouseModeMax}, .on_change = applyDerived});
+    cvars.add<int>({
+        .name = "nameplateMouseMode",
+        .init = 0,
+        .min{0},
+        .max{kMouseModeMax},
+        .on_change = applyMouseMode
+    });
     cvars.add<float>({.name = "nameplateBandX", .init = 0.7f, .min{0.1f}, .max{1.0f}, .on_change = markDirty});
     cvars.add<float>({.name = "nameplateBandY", .init = 1.0f, .min{0.1f}, .max{1.5f}, .on_change = markDirty});
     cvars.add<int>({
@@ -618,13 +683,13 @@ void name_plates::initialize(hookkit::HookTransaction& tx) {
         .max{kClampViewsMax},
         .on_change = applyClampMode
     });
-    cvars.add<int>({.name = "nameplateMouseFreeze", .init = 0, .min{0}, .max{kFreezeMax}, .on_change = applyFreeze});
+    cvars.add<int>({.name = "nameplateMouseFreeze", .init = 0, .min{0}, .max{kFreezeMax}, .on_change = applyFocus});
     cvars.add<int>({
         .name = "nameplateMouseFreezeAffiliation",
         .init = 0,
         .min{0},
         .max{kFreezeAffiliationMax},
-        .on_change = applyFreeze
+        .on_change = applyFocus
     });
     cvars.add<float>({
         .name = "nameplateMouseFreezeGrace",
@@ -662,7 +727,9 @@ void name_plates::initialize(hookkit::HookTransaction& tx) {
     const float* placement = &cvars.ref<float>("nameplatePlacement");
     tx.forceWrite<const float*>(0x00715737 + 2, placement);
 
-    FocusHook::bindStatic<pickFocus<FreezeMode::eDisabled, FreezeAffiliation::eAll>>();
+    FocusHook::bindStatic<pickFocus<FreezeMode::eDisabled, FreezeAffiliation::eAll, ClickLogic::eNone>>();
+    VisibleHook::bindStatic<plateVisible<false, ClampMode::eDisabled>>();
+    game_ui::target_hook::bindStatic<onTarget<false>>();
     tx.attach(updateNamePlatePositions_call{}, CGUnit_C::isVisible_hook{}, CGUnit_C::updateReaction_hook{}, FocusHook{},
         CGInputControl::handleMouseMoveRelative_hook{}, CGUIBindings::setBindingModeState_hook{},
         game_ui::target_hook{}, game_ui::clearTarget_hook{}, CGNamePlateFrame::ctor_hook{},
