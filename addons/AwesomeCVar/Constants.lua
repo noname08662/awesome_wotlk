@@ -159,6 +159,20 @@ ACVar.CVARS = {
         }},
         { name = "headerTargeting", label = L.SECTION_TARGETING, type = "header" },
         { name = "tabTargetDistance", label = L.CVAR_LABEL_TAB_TARGET_DISTANCE, desc = L.DESC_TAB_TARGET_DISTANCE, perf = L.PERF_NONE, type = "slider", min = 41, max = 200, step = 1, default = 41 },
+        { name = "tabTargetEnemyAngle", label = L.CVAR_LABEL_TAB_ENEMY_ANGLE, desc = L.DESC_TAB_ENEMY_ANGLE, perf = L.PERF_NONE, type = "slider", min = 0, max = 360, step = 1, default = 60 },
+        { name = "tabTargetEnemyCloseAngle", label = L.CVAR_LABEL_TAB_ENEMY_CLOSE_ANGLE, desc = L.DESC_TAB_ENEMY_CLOSE_ANGLE, perf = L.PERF_NONE, type = "slider", min = 0, max = 360, step = 1, default = 360 },
+        { name = "tabTargetEnemyCloseRange", label = L.CVAR_LABEL_TAB_ENEMY_CLOSE_RANGE, desc = L.DESC_TAB_ENEMY_CLOSE_RANGE, perf = L.PERF_NONE, type = "slider", min = 0, max = 200, step = 1, default = 10 },
+        { name = "tabTargetEnemyPriority", label = L.CVAR_LABEL_TAB_ENEMY_PRIORITY, desc = L.DESC_TAB_ENEMY_PRIORITY, perf = L.PERF_NONE, type = "mode", default = 1, modes = {
+            { value = 0, label = L.MODE_TAB_NEAREST },
+            { value = 1, label = L.MODE_TAB_NARROW_FIRST },
+        }},
+        { name = "tabTargetFriendlyAngle", label = L.CVAR_LABEL_TAB_FRIEND_ANGLE, desc = L.DESC_TAB_FRIEND_ANGLE, perf = L.PERF_NONE, type = "slider", min = 0, max = 360, step = 1, default = 60 },
+        { name = "tabTargetFriendlyCloseAngle", label = L.CVAR_LABEL_TAB_FRIEND_CLOSE_ANGLE, desc = L.DESC_TAB_FRIEND_CLOSE_ANGLE, perf = L.PERF_NONE, type = "slider", min = 0, max = 360, step = 1, default = 360 },
+        { name = "tabTargetFriendlyCloseRange", label = L.CVAR_LABEL_TAB_FRIEND_CLOSE_RANGE, desc = L.DESC_TAB_FRIEND_CLOSE_RANGE, perf = L.PERF_NONE, type = "slider", min = 0, max = 200, step = 1, default = 10 },
+        { name = "TargetPriorityPvp", label = L.CVAR_LABEL_TAB_PVP, desc = L.DESC_TAB_PVP, perf = L.PERF_NONE, type = "mode", default = 0, modes = {
+            { value = 0, label = L.MODE_DISABLED },
+            { value = 3, label = L.MODE_TAB_PVP_PLAYERS },
+        }},
         { name = "groundTargetClamp", label = L.CVAR_LABEL_GROUND_TARGET_CLAMP, desc = L.DESC_GROUND_TARGET_CLAMP, perf = L.PERF_NEGLIGIBLE, type = "toggle", min = 0, max = 1, default = 1 },
         { name = "headerChatBubbles", label = L.SECTION_CHAT_BUBBLES, type = "header" },
         { name = "chatBubblesDisplayMode", label = L.CVAR_LABEL_CHAT_BUBBLES_DISPLAY_MODE, desc = L.DESC_CHAT_BUBBLES_DISPLAY_MODE, perf = L.PERF_NONE, type = "flags", default = 0, flags = {

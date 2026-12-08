@@ -1,4 +1,4 @@
-﻿-- Language: Korean
+-- Language: Korean
 local _, AwesomeCVar = ...
 
 if not AwesomeCVar.L then

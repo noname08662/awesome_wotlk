@@ -1,4 +1,4 @@
-﻿-- Language: Spanish (Mexico)
+-- Language: Spanish (Mexico)
 local _, AwesomeCVar = ...
 
 if not AwesomeCVar.L then

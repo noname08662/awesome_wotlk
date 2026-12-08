@@ -1,4 +1,4 @@
-﻿-- Language: German
+-- Language: German
 local _, AwesomeCVar = ...
 
 if not AwesomeCVar.L then

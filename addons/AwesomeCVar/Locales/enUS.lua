@@ -1,4 +1,4 @@
-﻿-- Language: English (US)
+-- Language: English (US)
 local _, AwesomeCVar = ...
 
 if not AwesomeCVar.L then
@@ -165,6 +165,17 @@ do
     L.CVAR_LABEL_MSDF_MODE = "MSDF Font Rendering"
     L.CVAR_LABEL_MSDF_PREGEN = "Pregenerating Characters (/msdfpregen)"
     L.CVAR_LABEL_TAB_TARGET_DISTANCE = "Tab Target Distance"
+    L.CVAR_LABEL_TAB_ENEMY_ANGLE = "Enemy Forward Cone Angle"
+    L.CVAR_LABEL_TAB_ENEMY_CLOSE_ANGLE = "Enemy Close Cone Angle"
+    L.CVAR_LABEL_TAB_ENEMY_CLOSE_RANGE = "Enemy Close Cone Range"
+    L.CVAR_LABEL_TAB_ENEMY_PRIORITY = "Enemy Target Priority"
+    L.CVAR_LABEL_TAB_FRIEND_ANGLE = "Friendly Forward Cone Angle"
+    L.CVAR_LABEL_TAB_FRIEND_CLOSE_ANGLE = "Friendly Close Cone Angle"
+    L.CVAR_LABEL_TAB_FRIEND_CLOSE_RANGE = "Friendly Close Cone Range"
+    L.CVAR_LABEL_TAB_PVP = "PvP Player-Only Tab Targeting"
+    L.MODE_TAB_NEAREST = "Nearest First"
+    L.MODE_TAB_NARROW_FIRST = "Forward Cone First"
+    L.MODE_TAB_PVP_PLAYERS = "Players Only in PvP"
     L.CVAR_LABEL_GROUND_TARGET_CLAMP = "Clamp AoE Targeting to Range"
     L.CVAR_LABEL_CHAT_BUBBLES_DISPLAY_MODE = "More Chat Bubbles"
     L.CVAR_LABEL_CHAT_BUBBLES_CHANNELS = "Channel Chat Bubbles"
@@ -227,6 +238,15 @@ do
     L.DESC_MSDF_OUTLINE = "Draws MSDF font outlines in a separate pass so they don't overlap neighboring characters. Disabling it draws text and outline in one pass, which is slightly cheaper but can leave outline artifacts between tightly packed characters."
     L.DESC_MSDF = "Renders text from vector distance fields instead of bitmaps, keeping it sharp at any size. Chinese and Korean clients need the characters pregenerated first (see below).\n'Include Unsafe Fonts' also converts fonts that fail the compatibility check (self-intersecting outlines, e.g. 'diediedie'); these may render incorrectly.\nFonts set with the MONOCHROME flag always keep the default rendering."
     L.DESC_TAB_TARGET_DISTANCE = "Maximum distance, in yards, at which tab targeting can pick a target."
+    L.DESC_TAB_ENEMY_ANGLE = "Full horizontal angle in degrees, centred on character facing. Applies at all distances; the close cone can add targets nearby."
+    L.DESC_TAB_ENEMY_CLOSE_ANGLE = "Full angle in degrees for nearby enemies. 360 allows all directions within the close range, including behind you."
+    L.DESC_TAB_ENEMY_CLOSE_RANGE = "Maximum distance in yards for the enemy close cone, measured centre-to-centre in 3D. The overall Tab Target Distance still applies."
+    L.DESC_TAB_ENEMY_PRIORITY = "Nearest First sorts all eligible enemies by distance. Forward Cone First prioritises enemies inside the forward cone, then sorts each group by distance."
+    L.DESC_TAB_FRIEND_ANGLE = "Full horizontal angle in degrees for friendly targeting, centred on character facing. Applies at all distances."
+    L.DESC_TAB_FRIEND_CLOSE_ANGLE = "Full angle in degrees for nearby friendly targets. 360 allows all directions within the close range."
+    L.DESC_TAB_FRIEND_CLOSE_RANGE = "Maximum distance in yards for the friendly close cone, measured centre-to-centre in 3D. The overall Tab Target Distance still applies."
+    L.DESC_TAB_PVP = "Selects enemy players only in battlegrounds, arenas, or detected open-world PvP. World PvP detection is approximate and may miss indirect or quiet fights. Outside those contexts, normal targeting uses the configured cones."
+
     L.DESC_GROUND_TARGET_CLAMP = "Hovering past a ground-targeted spell's maximum range keeps the targeting circle at the edge of that range, under the cursor's line, instead of turning it into an out-of-range cursor. Clicking casts at the circle. Works the same way below a spell's minimum range.\nWhen off, the circle only follows the cursor while it's in range."
     L.DESC_CHAT_BUBBLES_DISPLAY_MODE = "Shows chat bubbles for more kinds of chat, in the chat's color. Raid and battleground chat include their leaders' messages, guild chat includes officer chat, and whispers are the ones you receive. Works independently of the game's own Chat Bubbles and Party Chat Bubbles options."
     L.DESC_CHAT_BUBBLES_CHANNELS = "Shows chat bubbles for messages in the chosen chat channels, each in its channel's color from the chat settings. Custom channels are the ones players create themselves. Works independently of the game's own Chat Bubbles option."
